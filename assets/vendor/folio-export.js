@@ -1,4 +1,4 @@
-// Folio 1.0.0 | generated from src/export/index.ts | npm run build
+// Folio 1.0.1 | generated from src/export/index.ts | npm run build
 
 function q(t){return/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i.test(t)}function F(t){return t.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g," ").replace(/ {2,}/g," ").trimStart().slice(0,80).replace(/[\ud800-\udbff]$/,"").replace(/[\s.]+$/,"")}function C(t,e="画页"){let r=F(t)||F(e)||"画页";return q(r)?"_"+r:r}function L(t,e){let r=document.createElement("a");r.href=URL.createObjectURL(t),r.download=e,document.body.append(r),r.click(),r.remove(),setTimeout(()=>URL.revokeObjectURL(r.href),3e4)}var O="/dsh-folio/fonts/";var H=/^(?:GreatVibes-Regular|NotoSansCJKsc-(?:Regular|Light|Bold)|MaShanZheng-Regular|LXGWWenKaiGBLite-(?:Regular|Light))-Subset\.woff2$/;var P=`Folio · 画页 | Font and math rendering notices
 

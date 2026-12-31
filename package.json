@@ -1,6 +1,6 @@
 {
   "name": "dsh-folio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Folio · 画页，在 DSH Web 对话中查看 HTML 卡片和图表，编辑、收藏并导出作品。",
   "keywords": [
     "dsh-folio",

@@ -2137,6 +2137,43 @@ async function nativeStream(){
   return verdict(checks)
 }
 
+// The session commit must dispose the sandbox immediately. Rendering the
+// replacement preview can take more frames while its row enters the viewport.
+async function checkChatSwitch(mount, switchSession) {
+  const from=mount.querySelector('[data-conversation-session="a"]')
+  const frame=from?.querySelector('iframe'), pending=from?.querySelector('.vcp-confirm')
+  const previous=frame?.closest('[data-vcp-card]')?.dataset.vcpCard
+  if(!previous || pending?.querySelector('p')?.textContent!=='本页确认') throw Error('会话甲未进入待确认状态')
+
+  const next=()=>mount.querySelector('[data-conversation-session="b"]')
+  let committed=false, leak=''
+  const observer=new MutationObserver(records=>{
+    if(!next() || leak) return
+    committed=true
+    // Remember even a transient insertion that was removed before delivery.
+    const seen=selector=>mount.querySelector(selector) || records.some(record=>
+      [...record.addedNodes].some(node=>node instanceof Element && (node.matches(selector) || node.querySelector(selector))))
+    if(frame.isConnected || seen('iframe')) leak='会话乙出现交互框'
+    else if(pending.isConnected || seen('.vcp-confirm')) leak='会话乙出现待确认回复'
+  })
+  observer.observe(mount,{subtree:true,childList:true,attributes:true,attributeFilter:['data-conversation-session']})
+  try {
+    await switchSession()
+    await until(function sessionBCommitted(){return committed})
+    await until(function staticPreviewInSessionB(){
+      if(leak) throw Error(leak)
+      const row=next()?.querySelector('[data-chat-node-key="node-shared-id"]')
+      const title=row && folio('h2',row)
+      if(!title) return false
+      if(title.getRootNode().host.dataset.vcpCard===previous) throw Error('会话乙复用了会话甲的卡片实例')
+      if(title.textContent!=='操作') throw Error('会话乙的静态标题不符')
+      return row.querySelector('.vcp-run button')?.textContent.includes('仅运行此卡')
+    })
+  } finally {
+    observer.disconnect()
+  }
+}
+
 async function cardScope(reading=false) {
   const {mount,root,view}=await chatFixture(),checks={}
   const source='<div id="vcp-root"><input value="初始"><details><summary>内容</summary>说明</details></div>'
@@ -2170,7 +2207,8 @@ async function cardScope(reading=false) {
   await until(()=>mount.querySelector('.vcp-run button'))
   mount.querySelector('.vcp-run button').click()
   await until(()=>mount.querySelector('.vcp-confirm'))
-  await draw('b',3,script)
+  if(reading) await draw('b',3,script)
+  else await checkChatSwitch(mount,()=>draw('b',3,script))
   checks[label+'单次运行和待确认回复不跨会话']=!mount.querySelector('iframe,.vcp-confirm')&&!!folio('h2')
   root.unmount()
   return verdict(checks)
