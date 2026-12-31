@@ -92,14 +92,14 @@ dsh.cmd plugin --profile web add "link:$((Get-Location).Path)" --offline
 
 ### Windows 正式包验收
 
-**v1.0.0**　AMD64 通过，ARM64 通过。[GitHub Actions 验收记录](https://github.com/Duuck-D/dsh-folio/actions/runs/53007718316)（2026-12-31，UTC）
+**v1.0.1**　AMD64 通过，ARM64 通过。[GitHub Actions 验收记录](https://github.com/Duuck-D/dsh-folio/actions/runs/53023094994)（2026-12-31，UTC）
 
 | 架构 | 系统 | 原生环境 | SHA-256 | 离线安装与加载 | 插件详情 | 对话回归（11 项） | AuraBot 隔离 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [AMD64 日志](https://github.com/Duuck-D/dsh-folio/actions/runs/53007718316/job/164129500910) | Windows Server 2025 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
-| [ARM64 日志](https://github.com/Duuck-D/dsh-folio/actions/runs/53007718316/job/164129500548) | Windows 11 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| [AMD64 日志](https://github.com/Duuck-D/dsh-folio/actions/runs/53023094994/job/164180858326) | Windows Server 2025 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| [ARM64 日志](https://github.com/Duuck-D/dsh-folio/actions/runs/53023094994/job/164180858733) | Windows 11 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
 
-跨平台安装包 [`dsh-folio-1.0.0.tgz`](https://github.com/Duuck-D/dsh-folio/releases/download/v1.0.0/dsh-folio-1.0.0.tgz) 和 [`SHA256SUMS.txt`](https://github.com/Duuck-D/dsh-folio/releases/download/v1.0.0/SHA256SUMS.txt)。安装包 SHA-256 为 `5965afb7abbd81917da3c3014a92e77bef25f615bef1d320537d89363b5c9e88`。
+跨平台安装包 [`dsh-folio-1.0.1.tgz`](https://github.com/Duuck-D/dsh-folio/releases/download/v1.0.1/dsh-folio-1.0.1.tgz) 和 [`SHA256SUMS.txt`](https://github.com/Duuck-D/dsh-folio/releases/download/v1.0.1/SHA256SUMS.txt)。安装包 SHA-256 为 `5fa35f2a96afead08ba2b9deba423c15a51b27d7f1070ad8b6392869369c3bd8`。
 
 两个架构分别从含中文和空格的路径离线安装画页，核对 DSH 加载的版本和 Web 插件详情。AuraBot 隔离测试使用模拟预设，不连接 QQ。
 
