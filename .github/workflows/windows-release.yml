@@ -1,0 +1,211 @@
+name: Windows release smoke test
+run-name: >-
+  ${{ inputs.sync && inputs.source_run && format('Sync Folio {0} from run {1}', inputs.tag, inputs.source_run) ||
+      format('Verify Folio {0} on Windows x64 and ARM64', github.event.release.tag_name || inputs.tag) }}
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Folio release (e.g. v1.0.0)
+        required: true
+        type: string
+      sync:
+        description: Update the Release and, for the latest stable release, README (run on main)
+        type: boolean
+        default: false
+      source_run:
+        description: Optional completed acceptance run ID to sync without retesting (requires sync on main)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.event.release.tag_name || inputs.tag }}-${{ github.event_name == 'release' || inputs.sync }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  verify:
+    if: >-
+      ${{ (github.event_name == 'release' && !github.event.release.prerelease) ||
+          (github.event_name == 'workflow_dispatch' && !(inputs.sync && inputs.source_run)) }}
+    name: Windows ${{ matrix.cpu }} · released TGZ
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            cpu: AMD64
+            arch: x64
+          - runner: windows-11-arm
+            cpu: ARM64
+            arch: arm64
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Require a stable version before checking out the release tag
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '\Av(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\z') {
+            throw 'Expected a release tag like v1.0.0'
+          }
+      # Check out the verification tools and package identity at this exact tag.
+      # Runtime files and all integration tests must come from the Release TGZ.
+      - name: Get acceptance scripts, package metadata and browser locator
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/
+            /package.json
+            /scripts/extract-assets.py
+            /scripts/release-assets.py
+            /tests/browser/chrome.mjs
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.1'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+
+      - name: Verify native Windows and Node.js
+        env:
+          EXPECT_ARCH: ${{ matrix.arch }}
+        run: |
+          $os = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+          $python = python -IB -c "import sysconfig; print(sysconfig.get_platform())"
+          if ($LASTEXITCODE -or $python -ne 'win-${{ matrix.cpu }}') { throw "Unexpected Python platform: $python" }
+          $node = node -p "process.platform + '-' + process.arch"
+          Write-Host "Runner $env:RUNNER_ARCH | Windows $os | Node $node $(node --version)"
+          if ($env:RUNNER_ARCH -ne $env:EXPECT_ARCH -or
+              $os -ne $env:EXPECT_ARCH -or $node -cne "win32-$env:EXPECT_ARCH") {
+            throw 'A native Windows runner and matching Node.js are required.'
+          }
+
+      - name: Download the published TGZ and verify SHA-256
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: ./.github/scripts/windows-release.ps1
+
+      - name: Install isolated DSH and pnpm
+        id: tools
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'dsh'
+          $version = '0.4.0-rc.2'
+          npm.cmd install --no-save --no-audit --no-fund --prefix "$prefix" "@deepseek-ai/dsh@$version" 'pnpm@12.30.1'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bin = Join-Path $prefix 'node_modules/.bin'
+          foreach ($cmd in 'dsh.cmd', 'pnpm.cmd') {
+            if (!(Test-Path -LiteralPath (Join-Path $bin $cmd) -PathType Leaf)) { throw "Missing $cmd" }
+          }
+          $hostPackage = Get-Content -Raw -LiteralPath (Join-Path $prefix 'node_modules\@deepseek-ai\dsh\package.json') | ConvertFrom-Json
+          if ($hostPackage.name -cne '@deepseek-ai/dsh' -or $hostPackage.version -cne $version) { throw 'Unexpected DSH host' }
+          Write-Host "DSH $($hostPackage.version)"
+          "DSH_BIN=$bin\dsh.cmd" >> $env:GITHUB_ENV
+          $bin >> $env:GITHUB_PATH
+
+      - name: Link the extracted folder offline and check the running DSH host
+        id: host
+        run: |
+          Set-Location -LiteralPath $env:FOLIO_ROOT
+          $env:USERPROFILE = $env:HOME = Join-Path $env:RUNNER_TEMP '画页 用户'
+          $env:DSH_HOME = Join-Path $env:HOME '.dsh'
+          $env:DSH_AGENTS_HOME = Join-Path $env:HOME '.agents'
+          $env:DSH_TELEMETRY_DISABLED = '1'
+          $env:APPDATA = Join-Path $env:HOME 'AppData/Roaming'
+          $env:LOCALAPPDATA = Join-Path $env:HOME 'AppData/Local'
+          New-Item -ItemType Directory -Path $env:APPDATA, $env:LOCALAPPDATA | Out-Null
+          & $env:DSH_BIN plugin --profile web add "link:$((Get-Location).Path)" --offline
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node "$env:GITHUB_WORKSPACE/.github/scripts/windows-release.mjs"
+
+      - name: Select native Edge or Chrome
+        id: browser
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: node .github/scripts/windows-browser.mjs
+
+      - name: Check the shipped plugin in the DSH Web plugin manager
+        id: web
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: |
+          Set-Location -LiteralPath $env:FOLIO_ROOT
+          node tests/integration/dsh.mjs --link --metadata --no-reader
+
+      - name: Verify all 11 DSH Web chat scenarios from the TGZ
+        id: chat
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: |
+          Set-Location -LiteralPath $env:FOLIO_ROOT
+          node tests/integration/chat-regression.mjs | Tee-Object -Variable chat
+          if ($LASTEXITCODE -or @($chat)[-1] -cne 'FOLIO_CHAT_PASS=11') { throw 'Incomplete DSH Web chat regression' }
+          if (@($chat | Where-Object { $_ -clike 'FOLIO_SHARED_LIBRARY_PASS=*' }).Count -ne 1 -or
+              $chat -cnotcontains 'FOLIO_SHARED_LIBRARY_PASS=4') { throw 'Incomplete shared library persistence checks' }
+
+      - name: Verify AuraBot isolation with synthetic personas
+        id: aurabot
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          Set-Location -LiteralPath $env:FOLIO_ROOT
+          node tests/integration/aurabot.mjs
+
+      - name: Summarize release checks
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: |
+          "### Folio $env:RELEASE_TAG · Windows ${{ matrix.cpu }}" >> $env:GITHUB_STEP_SUMMARY
+          "- $env:FOLIO_TGZ · SHA-256 $env:FOLIO_SHA256" >> $env:GITHUB_STEP_SUMMARY
+          "- DSH and pnpm setup — ${{ steps.tools.outcome }}" >> $env:GITHUB_STEP_SUMMARY
+          "- Offline link and DSH host version — ${{ steps.host.outcome }}" >> $env:GITHUB_STEP_SUMMARY
+          "- Native browser — ${{ steps.browser.outcome }}" >> $env:GITHUB_STEP_SUMMARY
+          "- DSH Web plugin details — ${{ steps.web.outcome }}" >> $env:GITHUB_STEP_SUMMARY
+          "- DSH Web chat (11 scenarios) — ${{ steps.chat.outcome }}" >> $env:GITHUB_STEP_SUMMARY
+          "- AuraBot isolation — ${{ steps.aurabot.outcome }}" >> $env:GITHUB_STEP_SUMMARY
+
+  report:
+    name: Publish Windows release results
+    needs: verify
+    # Report failed checks too. A backfill deliberately skips the Windows matrix.
+    if: >-
+      ${{ !cancelled() && ((github.event_name == 'release' && !github.event.release.prerelease) ||
+          (inputs.sync && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Get only the reporter and its tests from the default branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/check-source.mjs
+            /.github/scripts/windows-report.mjs
+            /.github/scripts/windows-report.test.mjs
+      - name: Test rendering and update rules
+        run: node --test .github/scripts/windows-report.test.mjs
+      - name: Update the matching Release and latest stable README
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+        run: node .github/scripts/windows-report.mjs

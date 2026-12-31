@@ -1,0 +1,21 @@
+name: 插件兼容性
+description: 同时使用画页和其他插件时遇到问题
+title: "[兼容性] "
+body:
+  - type: input
+    id: plugins
+    attributes:
+      label: 画页、DSH 和相关插件的名称及版本
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 问题出现在哪个界面？怎样重现？
+      description: 请说明插件加载顺序、浏览器和操作步骤。请勿粘贴真实会话、凭据或完整配置。
+    validations:
+      required: true
+  - type: textarea
+    id: comparison
+    attributes:
+      label: 如果已经单独试过这些插件，各自的表现如何？

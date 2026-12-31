@@ -1,0 +1,894 @@
+/* Keep the palette local to Folio controls. A host theme overrides the OS,
+   including when DSH switches while a dialog is open. */
+:is(
+  .vcp-shell,
+  .vcp-popup,
+  .vcp-open,
+  .vcp-failure,
+  .vcp-compare-hint,
+  .vcp-directory,
+  .vcp-directory-empty,
+  .vcp-directory-sheet,
+  dialog.vcp-comparison,
+  dialog.vcp-reuse,
+  dialog.vcp-collection,
+  dialog.aes-folio
+) {
+  color-scheme: light dark;
+  :is(.light, [data-theme='light'], [data-color-scheme='light']) & {
+    color-scheme: light;
+  }
+  :is(.dark, [data-theme='dark'], [data-color-scheme='dark']) & {
+    color-scheme: dark;
+  }
+  --fo-ink: light-dark(#1b2946, #f1f4ff);
+  --fo-muted: light-dark(#566580, #b1bed6);
+  --fo-line: light-dark(#dfe5f2, #394766);
+  --fo-paper: light-dark(#fff, #1a2236);
+  --fo-soft: light-dark(#f4f6fc, #242f48);
+  --fo-accent: light-dark(#344fc1, #a9c4ff);
+  --fo-tint: light-dark(#eaf0ff, #293c6b);
+  --fo-mint: light-dark(#007669, #60dfca);
+  --fo-sea: light-dark(#dcf7ee, #123f42);
+  --fo-violet: light-dark(#7840b6, #d6afff);
+  --fo-lilac: light-dark(#f2eaff, #412d60);
+  --fo-warn: light-dark(#995006, #ffca76);
+  --fo-honey: light-dark(#fff1d5, #49351e);
+  --fo-rose: light-dark(#b63761, #ffacc3);
+  --fo-petal: light-dark(#ffebf1, #52293f);
+  --fo-action: light-dark(#4059ce, #475ed0);
+  --fo-shadow: 0 14px 48px light-dark(#243a7021, #03081966), 0 2px 9px #1628560a;
+}
+:is(
+  .vcp-shell,
+  .vcp-popup,
+  .vcp-open,
+  .vcp-failure,
+  .vcp-compare-hint,
+  .vcp-directory,
+  .vcp-directory-empty,
+  .vcp-directory-sheet
+) {
+  font:
+    14px/1.45 system-ui,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--fo-ink);
+  text-align: start;
+  box-sizing: border-box;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+}
+:is(.vcp-shell, .vcp-popup, .vcp-failure, .vcp-compare-hint) button,
+button.vcp-open {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  color: inherit;
+  gap: 6px;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1.4;
+  min-width: 0;
+  border-radius: 7px;
+  transition:
+    background 0.12s,
+    color 0.12s;
+  -webkit-tap-highlight-color: transparent;
+}
+:is(.vcp-shell, .vcp-popup, .vcp-failure, .vcp-compare-hint) button:focus-visible,
+button.vcp-open:focus-visible,
+.vcp-source:focus-visible {
+  outline: 2px solid var(--fo-accent);
+  outline-offset: 1px;
+}
+:is(.vcp-shell, .vcp-popup, .vcp-failure, .vcp-compare-hint) button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+:is(.vcp-shell, .vcp-popup, .vcp-failure, .vcp-compare-hint) button:not(:disabled):hover,
+button.vcp-open:hover {
+  background: var(--fo-soft);
+  color: var(--fo-ink);
+}
+:is(.vcp-shell, .vcp-popup, .vcp-open) svg {
+  display: block;
+  flex: none;
+}
+.vcp-message {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 16px;
+  line-height: 1.75;
+  font-size: 16px;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.vcp-row {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-anchor: auto;
+}
+/* Keep the last measured footprint while a recycled preview loads or its
+   shell moves into the top layer. Otherwise the browser clamps scrollTop. */
+[data-dsh-better-display]
+  [data-reader-body]
+  .vcp-row:has(> .vcp-shell:is(.vcp-full, :fullscreen, [popover], [aria-busy='true'])) {
+  min-height: var(--fo-row-height, 0);
+}
+.vcp-shell {
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+  scroll-margin-block: 100px 16px;
+  container: folio-card / inline-size;
+}
+.vcp-bar,
+.vcp-tools,
+.vcp-run,
+.vcp-zoom {
+  display: flex;
+  align-items: center;
+}
+.vcp-bar {
+  gap: 6px;
+  justify-content: space-between;
+  color: var(--fo-muted);
+  margin: 0 0 7px;
+  min-height: 30px;
+}
+.vcp-shell .vcp-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  border-radius: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+}
+.vcp-shell .vcp-layout {
+  flex: none;
+  white-space: nowrap;
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  color: var(--fo-accent);
+  background: var(--fo-tint);
+}
+.vcp-kind span,
+.vcp-browse > span:nth-child(2) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.vcp-kind::before {
+  content: '';
+  display: block;
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--fo-mint);
+  margin-right: 4px;
+}
+.vcp-tools {
+  gap: 1px;
+  margin-left: auto;
+}
+.vcp-shell .vcp-use {
+  margin-left: auto;
+  color: var(--fo-accent);
+  font-weight: 550;
+  gap: 4px;
+  font-size: 12px;
+  padding: 0 7px;
+  height: 29px;
+  flex: none;
+}
+.vcp-use ~ .vcp-tools {
+  margin-left: 0;
+}
+.vcp-shell .vcp-use[aria-expanded='true'] {
+  background: var(--fo-tint);
+}
+@container folio-card (width<480px) {
+  .vcp-use span {
+    display: none;
+  }
+  .vcp-shell .vcp-use {
+    padding: 0 4px;
+  }
+}
+@container folio-card (width<256px) {
+  .vcp-bar {
+    flex-wrap: wrap;
+  }
+}
+.vcp-tools button {
+  width: 29px;
+  height: 29px;
+}
+.vcp-tools button[aria-pressed='true'],
+.vcp-kind[aria-expanded='true'] {
+  background: var(--fo-tint);
+  color: var(--fo-accent);
+}
+.vcp-zoom {
+  justify-content: center;
+  gap: 3px;
+  margin-bottom: 12px;
+}
+.vcp-zoom button {
+  padding: 5px 9px;
+}
+.vcp-rendered {
+  display: block;
+  min-width: 0;
+}
+.vcp-rendered[hidden],
+.vcp-pref-problem[hidden] {
+  display: none !important;
+}
+.vcp-content {
+  min-width: 0;
+  position: relative;
+  isolation: isolate;
+}
+.vcp-surface {
+  contain: layout paint style;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: clip;
+  overflow-clip-margin: 6px;
+}
+.vcp-surface[data-folio-wide] {
+  overflow: auto;
+}
+.vcp-frame {
+  display: block;
+  width: 100%;
+  border: none;
+  max-height: 72vh;
+  border-radius: 10px;
+  background: white;
+  color: #222;
+}
+.vcp-wait,
+.vcp-warning,
+.vcp-failure,
+.vcp-run {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fo-muted);
+  padding: 9px 12px;
+  background: var(--fo-soft);
+  border-radius: 10px;
+}
+.vcp-failure button,
+.vcp-run button,
+.vcp-confirm button {
+  padding: 5px 9px;
+  color: var(--fo-accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.vcp-run {
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  padding: 6px 8px 6px 12px;
+}
+.vcp-run button,
+.vcp-confirm button:last-child {
+  background: var(--fo-tint);
+}
+.vcp-warning,
+.vcp-alert,
+.vcp-pref-problem {
+  color: var(--fo-warn);
+}
+.vcp-settings .vcp-alert {
+  background: var(--fo-honey);
+  margin: 2px 0 4px;
+  padding: 7px 10px;
+  border-radius: 9px;
+}
+.vcp-confirm {
+  margin-top: 12px;
+  border: 1px solid var(--fo-line);
+  padding: 14px 16px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.vcp-confirm p {
+  padding: 10px;
+  background: var(--fo-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow: auto;
+}
+.vcp-confirm div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.vcp-shell .vcp-source,
+.vcp-failure .vcp-source {
+  display: block;
+  margin: 0;
+  overflow: auto;
+  background: var(--fo-soft);
+  color: var(--fo-ink);
+  padding: 16px;
+  border-radius: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    13px/1.65 ui-monospace,
+    monospace;
+  max-height: 64vh;
+  text-align: left;
+}
+.vcp-status {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 95%;
+  width: max-content;
+  pointer-events: none;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 6px 12px;
+  border-radius: 10px;
+  color: var(--fo-paper);
+  background: var(--fo-ink);
+  font-size: 12px;
+}
+.vcp-status:empty {
+  display: none;
+}
+.vcp-shell.vcp-full,
+.vcp-shell:fullscreen {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 0;
+  z-index: 2147483600;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 14px clamp(12px, 3vw, 44px) 26px;
+  margin: 0;
+  background: var(--fo-paper);
+  border: 0;
+  overflow: hidden;
+  border-radius: 0;
+}
+.vcp-full .vcp-content {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+}
+.vcp-full .vcp-rendered {
+  margin: auto;
+  width: 100%;
+  max-width: 1140px;
+  flex: none;
+}
+.vcp-full .vcp-frame {
+  max-height: none;
+}
+.vcp-full .vcp-source {
+  max-height: none;
+  width: 100%;
+  flex: none;
+}
+@container folio-card (width<330px) {
+  .vcp-tools button {
+    width: 25px;
+    height: 28px;
+  }
+  .vcp-kind::before {
+    display: none;
+  }
+  .vcp-bar {
+    gap: 2px;
+  }
+}
+@container folio-card (width<230px) {
+  .vcp-bar,
+  .vcp-tools {
+    flex-wrap: wrap;
+  }
+}
+button.vcp-open {
+  height: 30px;
+  gap: 5px;
+  color-scheme: light dark;
+  border-radius: 15px;
+  padding: 0 10px;
+  border: 1px solid var(--fo-line);
+  color: var(--fo-muted);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+button.vcp-open[data-active='true'] {
+  color: var(--fo-accent);
+  background-color: var(--fo-tint);
+  border-color: transparent;
+}
+button.vcp-open[aria-expanded='true'] {
+  border-color: var(--fo-accent);
+}
+.vcp-popup {
+  position: fixed;
+  inset: auto;
+  z-index: 2147483601;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  background: var(--fo-paper);
+  border: 1px solid var(--fo-line);
+  border-radius: 17px;
+  padding: 10px;
+  box-shadow: var(--fo-shadow);
+  width: min(338px, 100vw - 16px);
+}
+.vcp-picker {
+  width: min(232px, 100vw - 16px);
+  padding: 7px;
+  border-radius: 14px;
+}
+.vcp-picker > strong {
+  display: block;
+  font-size: 12px;
+  padding: 7px 10px;
+  color: var(--fo-muted);
+}
+.vcp-picker > button {
+  width: 100%;
+  justify-content: start;
+  gap: 10px;
+  font-size: 13px;
+  padding: 7px 10px;
+}
+.vcp-picker button span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vcp-picker i {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-shadow: 0 0 0 1px var(--fo-line);
+  border-radius: 6px;
+}
+.vcp-picker svg {
+  margin-left: auto;
+}
+.vcp-picker [aria-pressed='true'] {
+  background: var(--fo-tint);
+  color: var(--fo-accent);
+}
+.vcp-settings {
+  width: min(360px, 100vw - 16px);
+  padding: 12px;
+  background:
+    radial-gradient(ellipse 76% 95px at top left, var(--fo-tint), transparent),
+    radial-gradient(ellipse 74% 95px at top right, var(--fo-lilac), transparent), var(--fo-paper);
+}
+.vcp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  margin: 0 4px 12px;
+}
+.vcp-head img,
+button.vcp-open img {
+  display: block;
+  flex: none;
+}
+.vcp-head strong {
+  font-size: 16px;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+}
+.vcp-head span {
+  margin-left: auto;
+  color: var(--fo-muted);
+  font-size: 12px;
+}
+.vcp-settings .vcp-setting {
+  --setting-ink: var(--fo-mint);
+  --setting-bg: var(--fo-sea);
+  --setting-on: #008576;
+  width: 100%;
+  padding: 11px 6px;
+  text-align: left;
+  gap: 10px;
+  border-radius: 10px;
+}
+.vcp-setting[data-setting='aesthetic'] {
+  --setting-ink: var(--fo-violet);
+  --setting-bg: var(--fo-lilac);
+  --setting-on: #8151ce;
+}
+.vcp-setting[data-setting='trusted'] {
+  --setting-ink: var(--fo-warn);
+  --setting-bg: var(--fo-honey);
+  --setting-on: #b36310;
+}
+.vcp-setting-icon {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  flex: none;
+  color: var(--setting-ink);
+  background: var(--setting-bg);
+  border-radius: 10px;
+}
+.vcp-setting-copy {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vcp-setting b {
+  font-size: 14px;
+  font-weight: 620;
+}
+.vcp-settings small {
+  display: block;
+  font:
+    12px/1.55 system-ui,
+    sans-serif;
+  color: var(--fo-muted);
+}
+.vcp-setting small {
+  margin-top: 3px;
+  text-wrap: pretty;
+}
+.vcp-setting i {
+  width: 34px;
+  height: 20px;
+  flex: none;
+  border-radius: 11px;
+  background: #79869e;
+  box-sizing: border-box;
+  padding: 3px;
+  transition: background-color 0.16s;
+}
+.vcp-setting i:after {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0002;
+  transition: transform 0.16s;
+}
+.vcp-setting[aria-checked='true'] i {
+  background: var(--setting-on);
+}
+.vcp-setting[aria-checked='true'] i:after {
+  transform: translateX(14px);
+}
+.vcp-settings .vcp-list-cards,
+.vcp-settings .vcp-browse {
+  display: flex;
+  width: 100%;
+  padding: 10px 12px;
+  gap: 8px;
+  border-radius: 11px;
+  justify-content: start;
+  font-size: 13px;
+  font-weight: 580;
+}
+.vcp-settings .vcp-list-cards {
+  background: var(--fo-tint);
+  color: var(--fo-accent);
+  margin: 6px 0 3px;
+}
+.vcp-settings .vcp-list-cards.vcp-library {
+  margin-top: 0;
+  color: var(--fo-mint);
+  background: var(--fo-sea);
+}
+.vcp-settings .vcp-browse {
+  background: linear-gradient(108deg, var(--fo-lilac), var(--fo-petal));
+  color: var(--fo-violet);
+  margin: 0 0 3px;
+}
+.vcp-settings :is(.vcp-list-cards, .vcp-browse):not(:disabled):hover {
+  color: var(--fo-accent);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.vcp-list-cards small,
+.vcp-browse small {
+  margin-left: auto;
+  white-space: nowrap;
+  color: inherit;
+}
+.vcp-list-cards small {
+  padding: 1px 8px;
+  border-radius: 20px;
+  background: var(--fo-paper);
+  font-weight: 600;
+}
+.vcp-swatches {
+  display: flex;
+  padding-right: 4px;
+}
+.vcp-swatches i {
+  border: 1.5px solid var(--fo-paper);
+  height: 16px;
+  width: 16px;
+  border-radius: 50%;
+  margin-right: -5px;
+  box-sizing: border-box;
+}
+@media (width < 350px) {
+  .vcp-settings .vcp-setting {
+    gap: 7px;
+  }
+  .vcp-setting-icon {
+    width: 25px;
+    height: 27px;
+  }
+  .vcp-settings .vcp-browse {
+    gap: 6px;
+  }
+}
+.vcp-settings p {
+  margin: 1px 9px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (max-width: 480px) {
+  button.vcp-open {
+    padding: 0 7px;
+  }
+  .vcp-open span {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vcp-setting i,
+  .vcp-setting i:after,
+  .vcp-shell button {
+    transition: none;
+  }
+}
+
+.vcp-head button {
+  width: 26px;
+  height: 26px;
+  color: var(--fo-muted);
+}
+.vcp-head button svg {
+  stroke-width: 3;
+}
+.vcp-more {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-bottom: 1px solid var(--fo-line);
+}
+.vcp-more .vcp-setting {
+  grid-column: 1 / -1;
+}
+.vcp-more button:not(.vcp-setting) {
+  padding: 6px 0;
+  font-size: 12px;
+  color: var(--fo-muted);
+}
+button.vcp-open[data-trusted='true'] {
+  border-color: var(--fo-warn);
+}
+.vcp-open b {
+  color: var(--fo-warn);
+  font-size: 11px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.vcp-tools [data-action='compare'] {
+  width: auto;
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.vcp-tools [data-action='source'] svg {
+  color: var(--fo-violet);
+}
+.vcp-tools [data-action='png'] svg {
+  color: var(--fo-mint);
+}
+.vcp-tools [data-action='compare'] {
+  color: var(--fo-accent);
+}
+.vcp-tools [data-pairing] {
+  color: var(--fo-accent);
+  background: var(--fo-tint);
+}
+@container folio-card (width<425px) {
+  .vcp-tools [data-action='compare'] span {
+    display: none;
+  }
+}
+@container folio-card (width<330px) {
+  .vcp-tools [data-action='compare'] {
+    padding: 0 4px;
+  }
+}
+.vcp-compare-hint {
+  position: fixed;
+  z-index: 2147483645;
+  pointer-events: none;
+  bottom: max(22px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: min(560px, 94vw);
+  padding: 9px 10px 9px 16px;
+  background: var(--fo-paper);
+  border: 1px solid var(--fo-line);
+  border-radius: 14px;
+  box-shadow: var(--fo-shadow);
+}
+.vcp-compare-hint span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vcp-compare-hint button {
+  pointer-events: auto;
+  flex: none;
+  font-size: 13px;
+  padding: 7px 10px;
+  color: var(--fo-accent);
+  background: var(--fo-tint);
+}
+.vcp-compare-hint .vcp-quiet {
+  order: 2;
+  color: var(--fo-muted);
+  background: transparent;
+}
+dialog.vcp-reuse-notice {
+  inset: 0;
+  margin: auto;
+  transform: none;
+  pointer-events: auto;
+}
+dialog.vcp-reuse-notice:not([open]) {
+  display: none;
+}
+dialog.vcp-reuse-notice span {
+  white-space: normal;
+}
+dialog.vcp-reuse-notice::backdrop {
+  background: transparent;
+}
+.vcp-compare-hint button[hidden],
+body:has(.vcp-directory[data-matching]) .vcp-compare-hint:has(.vcp-find:not([hidden])),
+body:has(.vcp-return) .vcp-compare-hint:not(.vcp-return) {
+  display: none;
+}
+@media (max-width: 520px) {
+  .vcp-compare-hint {
+    padding: 6px 5px 6px 12px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .vcp-compare-hint button {
+    padding: 7px;
+  }
+}
+/* In a short landscape Reader the composer, follow button and sticky lanes
+   leave only one line. Keep the return actions between the kind and tools. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 480px) {
+  @container folio-card (width >= 420px) {
+    [data-dsh-better-display] [data-reader-body] .vcp-shell:not(.vcp-full, :fullscreen, [popover]) .vcp-bar {
+      padding-inline-end: 42px;
+      .vcp-kind {
+        max-width: 20%;
+      }
+      .vcp-use span,
+      [data-action='compare'] span {
+        display: none;
+      }
+      .vcp-use,
+      [data-action='compare'] {
+        padding: 0 5px;
+      }
+    }
+    [data-reader-body] .vcp-row[data-folio-origin] .vcp-shell:not(.vcp-full, :fullscreen, [popover]) .vcp-bar {
+      position: relative;
+      /* Keep both edges of the icons clear while the usable gap shrinks. */
+      bottom: clamp(0px, 192px - 50dvh, 18px);
+    }
+  }
+  .vcp-return[data-folio-reader] {
+    transform: translateX(calc(-100% - 14px));
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+  }
+  .vcp-return[data-folio-reader] span {
+    width: 0;
+  }
+  .vcp-return[data-folio-reader] button {
+    padding: 5px 6px;
+  }
+}
+.vcp-row[data-folio-origin] {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  border-radius: 12px;
+  animation: folio-locate 2.8s ease-out;
+}
+@keyframes folio-locate {
+  0%,
+  55% {
+    outline-color: #229789;
+    box-shadow: 0 0 0 5px #22978920;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vcp-row[data-folio-origin] {
+    animation: none;
+    outline-color: #229789;
+  }
+}
+dialog.vcp-directory-sheet {
+  margin: auto 10px auto auto;
+  inset: 10px 0;
+  width: min(390px, calc(100vw - 20px));
+  height: calc(100dvh - 20px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--fo-line);
+  border-radius: 16px;
+  background: var(--fo-paper);
+  box-shadow: var(--fo-shadow);
+  overflow: hidden;
+}
+dialog.vcp-directory-sheet::backdrop {
+  background: #10212742;
+}
+.vcp-directory-empty {
+  text-align: center;
+  display: grid;
+  gap: 16px;
+  place-items: center;
+  padding: 32px 12px;
+  color: var(--fo-muted);
+}

@@ -1,0 +1,410 @@
+/* The native dialog remains the focus boundary even if fullscreen is blocked. */
+dialog.vcp-collection:has(.fl-stage[data-playing]) {
+  width: 100%;
+  height: 100dvh;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: #0d1427;
+  & > .fl-body {
+    overflow: hidden;
+  }
+  & > .fl-head,
+  & > .fl-toast {
+    display: none;
+  }
+}
+.vcp-collection .fl-stage {
+  display: grid;
+  grid-template-columns: clamp(270px, 31vw, 350px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  min-width: 0;
+  & .fls-plan {
+    display: flex;
+    flex-direction: column;
+    background: var(--fl-panel);
+    border-right: 1px solid var(--fl-line);
+    min-height: 0;
+    min-width: 0;
+    & h3 {
+      margin: 0;
+      padding: 21px 21px 13px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 650;
+    }
+    & small {
+      font-weight: 450;
+      font-size: 12px;
+      color: var(--fl-muted);
+    }
+    & ol {
+      flex: 1;
+      min-height: 0;
+      list-style: none;
+      margin: 0;
+      padding: 1px 14px 10px;
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+    & li {
+      display: flex;
+      align-items: center;
+      border-radius: 11px;
+      border: 1px solid transparent;
+      margin: 4px 0;
+      padding: 3px 6px 3px 3px;
+      &[data-current] {
+        background: var(--fl-tint);
+        border-color: color-mix(in srgb, var(--fl-accent) 28%, transparent);
+        & [data-stage='pick'] > span:first-child {
+          color: #fff;
+          background: var(--fo-action);
+          border-color: transparent;
+        }
+      }
+      & button {
+        background: transparent;
+        border-color: transparent;
+        padding: 0;
+        width: 32px;
+        min-height: 34px;
+        flex: none;
+      }
+      & button:hover:enabled {
+        color: var(--fl-accent);
+        background: var(--fl-panel);
+      }
+      & [data-stage='up'] svg {
+        transform: rotate(180deg);
+      }
+      & [data-stage='pick'] {
+        flex: 1;
+        width: auto;
+        justify-content: flex-start;
+        gap: 10px;
+        line-height: 1.5;
+        padding: 6px;
+        text-align: left;
+        & > span:first-child {
+          width: 31px;
+          height: 37px;
+          flex: none;
+          display: grid;
+          place-items: center;
+          border: 1px solid var(--fl-line);
+          background: var(--fl-soft);
+          border-radius: 5px;
+          box-shadow: 0 2px 3px #10183409;
+          font-size: 13px;
+        }
+        & > span:last-child {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 2px;
+          min-width: 0;
+        }
+        & strong {
+          font-weight: 600;
+        }
+        & strong,
+        & small {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+      }
+    }
+  }
+  & .fls-launch {
+    border-top: 1px solid var(--fl-line);
+    padding: 16px 20px 20px;
+    & p {
+      color: var(--fl-muted);
+      font-size: 12px;
+      line-height: 1.75;
+      margin-bottom: 14px;
+    }
+    & button {
+      width: 100%;
+      min-height: 42px;
+    }
+  }
+  & .fls-screen {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-width: 0;
+    min-height: 0;
+    padding: 8px clamp(14px, 2vw, 28px);
+    background: radial-gradient(var(--fl-line) 0.75px, transparent 1px) center / 15px 15px;
+    position: relative;
+    & button {
+      font-size: 13px;
+      padding-inline: 10px;
+    }
+  }
+  & .fls-title,
+  & .fls-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-block: 9px;
+    min-height: 56px;
+  }
+  & .fls-title {
+    & strong {
+      font-weight: 600;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    & span {
+      font-size: 12px;
+      color: #b7c4e5;
+    }
+    & button[aria-pressed='true'] {
+      color: var(--fl-accent);
+      background: var(--fl-tint);
+    }
+  }
+  & .fls-view {
+    display: flex;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    outline: none;
+    & > p,
+    & > .fl-empty {
+      margin: auto;
+      position: relative;
+    }
+    &:focus-visible {
+      outline: 2px solid var(--fl-accent);
+      outline-offset: 2px;
+      border-radius: 5px;
+    }
+  }
+  & .fls-paper {
+    overflow: clip;
+    position: relative;
+    flex: none;
+    margin: auto;
+    &:not([data-ready]) {
+      visibility: hidden;
+      position: absolute;
+      pointer-events: none;
+    }
+    & .fl-preview {
+      position: absolute;
+      top: 0;
+      left: 0;
+      max-width: none;
+      margin: 0;
+      transform-origin: 0 0;
+      color: var(--fl-ink);
+    }
+  }
+  & .fls-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    & nav,
+    & > div {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    & nav span {
+      min-width: 56px;
+      text-align: center;
+      font-size: 14px;
+    }
+    & [data-stage='prev'] svg {
+      transform: rotate(180deg);
+    }
+    & [data-stage='fit'] {
+      justify-self: start;
+    }
+    & > div {
+      justify-content: flex-end;
+    }
+  }
+  &[data-playing] {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    background: #0d1427;
+    color: #f0f4ff;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+    & .fls-screen {
+      background: radial-gradient(ellipse at 50% 48%, #1d2a48, #0c1326 78%);
+    }
+    & .fls-title strong {
+      font-size: 16px;
+    }
+    & .fls-controls nav span {
+      font-size: 16px;
+      min-width: 68px;
+    }
+    & .fls-screen button {
+      background: #1a2540;
+      border-color: #344466;
+      color: #f0f4ff;
+      min-height: 39px;
+    }
+    & .fls-screen button:hover:enabled,
+    & .fls-screen [data-stage='motion'][aria-pressed='true'] {
+      background: #2a3b64;
+      border-color: #5870ac;
+      color: #e2eaff;
+    }
+    & .fls-screen button:focus-visible {
+      outline-color: #92afff;
+    }
+    /* Chrome negotiates gestures up to the first scroll container. The
+       shadow host is itself scrollable, so cover both the card and margin. */
+    & .fls-view,
+    & .fl-preview {
+      touch-action: pan-y pinch-zoom;
+    }
+    & .fls-view {
+      &:focus-visible {
+        outline: none;
+      }
+      & .fl-empty {
+        color: #d0dcff;
+      }
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-motion] .fls-paper[data-ready] {
+      animation: folio-stage-in 0.18s ease-out;
+    }
+  }
+  @media (max-width: 920px) {
+    & .fls-controls button span {
+      display: none;
+    }
+  }
+  @media (max-width: 720px) {
+    &:not([data-playing]) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(174px, 41%) minmax(260px, 1fr);
+      height: 100%;
+    }
+    & .fls-plan {
+      border-right: 0;
+      border-bottom: 1px solid var(--fl-line);
+      & h3 {
+        padding: 10px 15px 6px;
+        font-size: 14px;
+      }
+      & ol {
+        padding: 0 9px 6px;
+      }
+      & li {
+        margin-block: 2px;
+        padding: 1px 2px;
+      }
+      & li button {
+        width: 40px;
+        min-height: 40px;
+      }
+      & li [data-stage='pick'] {
+        padding: 4px 7px;
+      }
+      & li [data-stage='pick'] > span:first-child {
+        width: 26px;
+        height: 34px;
+      }
+    }
+    & .fls-launch {
+      padding: 9px 12px;
+      & p {
+        display: none;
+      }
+      & button {
+        min-height: 40px;
+      }
+    }
+    & .fls-screen {
+      padding: 3px 10px;
+    }
+    & .fls-title,
+    & .fls-controls {
+      min-height: 46px;
+      padding: 6px 0;
+      gap: 6px;
+    }
+    & .fls-title span {
+      display: none;
+    }
+    & .fls-screen button {
+      padding-inline: 7px;
+      min-height: 36px;
+      font-size: 12px;
+      gap: 4px;
+    }
+    & .fls-controls > div,
+    & .fls-controls nav {
+      gap: 2px;
+    }
+    & .fls-controls nav span {
+      min-width: 48px;
+    }
+    &[data-playing] .fls-controls nav span {
+      min-width: 56px;
+    }
+    &[data-playing] .fls-controls button {
+      min-width: 42px;
+      min-height: 42px;
+    }
+    &[data-playing] .fls-title strong {
+      font-size: 14px;
+    }
+  }
+  @media (max-height: 460px) and (min-width: 540px) and (max-width: 720px) {
+    &:not([data-playing]) {
+      grid-template-columns: 42% minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+    }
+    & .fls-plan {
+      border-bottom: 0;
+      border-right: 1px solid var(--fl-line);
+    }
+  }
+  @media (max-height: 460px) {
+    & .fls-launch p {
+      display: none;
+    }
+    & .fls-launch {
+      padding: 8px;
+    }
+    & .fls-plan h3 {
+      padding: 6px 14px;
+    }
+    & .fls-screen {
+      padding-block: 0;
+    }
+    & .fls-title,
+    & .fls-controls {
+      min-height: 36px;
+      padding: 3px 0;
+    }
+  }
+}
+@keyframes folio-stage-in {
+  from {
+    opacity: 0.1;
+    transform: scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}

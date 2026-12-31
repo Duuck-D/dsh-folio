@@ -1,0 +1,215 @@
+dialog.vcp-collection[data-page='workspace'] {
+  width: min(1510px, 97vw);
+  height: min(980px, 95dvh);
+}
+.vcp-collection {
+  & .fw-shell {
+    display: grid;
+    height: 100%;
+    grid-template-columns: clamp(190px, 17vw, 256px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    & .rv-editor {
+      grid-template-columns: minmax(0, 1fr) clamp(290px, 25vw, 354px);
+    }
+  }
+  & .fw-navigator {
+    overflow: auto;
+    min-width: 0;
+    background: var(--fl-panel);
+    border-right: 1px solid var(--fl-line);
+  }
+  & .fw-trigger {
+    display: none;
+  }
+  & .fw-list {
+    padding: 17px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    & > p {
+      color: var(--fl-muted);
+      font-size: 13px;
+      line-height: 1.7;
+      padding: 7px 5px;
+    }
+    & input {
+      width: 100%;
+      font-size: 13px;
+    }
+  }
+  & .fw-work {
+    min-width: 0;
+    text-align: left;
+    justify-content: flex-start;
+    border: 1px solid transparent;
+    background: transparent;
+    font-size: 13px;
+    gap: 10px;
+    white-space: normal;
+    padding: 10px;
+    & svg {
+      color: var(--fl-accent);
+    }
+    & span {
+      overflow-wrap: anywhere;
+    }
+    & small {
+      display: block;
+      font-size: 11px;
+      color: var(--fl-muted);
+      margin-top: 3px;
+    }
+    &[aria-current='true'] {
+      background: var(--fl-tint);
+      color: var(--fl-accent);
+      font-weight: 600;
+    }
+  }
+  & .fw-tabs,
+  & .fw-new {
+    display: flex;
+    gap: 2px;
+    & button {
+      flex: 1;
+      padding: 5px 2px;
+      font-size: 13px;
+    }
+  }
+  & .fw-tabs {
+    border-radius: 11px;
+    background: var(--fl-soft);
+    padding: 3px;
+    margin: 10px 0 5px;
+    & button {
+      border: 0;
+      background: transparent;
+      color: var(--fl-muted);
+      min-height: 30px;
+    }
+    & [aria-pressed='true'] {
+      color: var(--fl-accent);
+      background: var(--fl-panel);
+      box-shadow: 0 1px 5px #16245612;
+    }
+  }
+  & .fw-new button:first-child {
+    background: var(--fo-action);
+    color: white;
+    border-color: transparent;
+  }
+  & .fw-alert {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--fl-panel);
+    padding: 11px;
+    border-radius: 12px;
+    box-shadow: var(--fo-shadow);
+    z-index: 3;
+  }
+  & .fw-history {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+    & > header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      padding: 14px 20px;
+      gap: 10px;
+      border-bottom: 1px solid var(--fl-line);
+      background: var(--fl-panel);
+    }
+    & label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    & select {
+      width: min(380px, 56vw);
+      text-overflow: ellipsis;
+    }
+    & > p {
+      padding: 18px;
+    }
+  }
+  & .fw-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    min-height: 0;
+    flex: 1;
+    & section:first-child {
+      border-right: 1px solid var(--fl-line);
+    }
+    & h3 {
+      font-size: 14px;
+      margin: 0 0 14px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+@media (max-width: 1020px) {
+  .vcp-collection .fw-shell {
+    display: flex;
+    flex-direction: column;
+    & .fw-trigger {
+      display: flex;
+      width: 100%;
+      padding-inline: 16px;
+      white-space: normal;
+      text-align: left;
+      overflow-wrap: anywhere;
+      justify-content: flex-start;
+      border: 0;
+      border-radius: 0;
+      color: var(--fl-accent);
+    }
+    & .fw-trigger svg:last-child {
+      margin-left: auto;
+    }
+    & .fw-navigator {
+      flex: none;
+      border-bottom: 1px solid var(--fl-line);
+    }
+    & .fw-navigator:not([data-open]) .fw-list {
+      display: none;
+    }
+    & .fw-navigator[data-open] .fw-list {
+      position: absolute;
+      inset: 37px 0 auto;
+      max-height: 60dvh;
+      z-index: 4;
+      overflow: auto;
+      background: var(--fl-panel);
+      box-shadow: var(--fo-shadow);
+    }
+    & .rv-editor {
+      flex: 1;
+      min-height: 0;
+    }
+  }
+}
+@media (max-width: 790px) {
+  dialog.vcp-collection[data-page='workspace'] {
+    width: 100vw;
+    height: 100dvh;
+  }
+  .vcp-collection {
+    & .fw-shell {
+      height: auto;
+      min-height: 100%;
+    }
+    & .fw-history {
+      height: auto;
+    }
+    & .fw-pair {
+      display: flex;
+      flex-direction: column;
+    }
+  }
+}

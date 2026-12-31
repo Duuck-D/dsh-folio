@@ -1,0 +1,39 @@
+<div id="vcp-root" class="week">
+  <style>
+    :where(#vcp-root) {
+      --vcp-accent: #a43c22;
+      color: #322720;
+      background: #fffaf2;
+      padding: clamp(16px, 5cqi, 32px);
+      border: 1px solid #e6d9c6;
+      border-radius: 6px;
+      font: 15px/1.65 system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    #vcp-root header {display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; font-size: 13px;}
+    #vcp-root header b {color: var(--vcp-accent); letter-spacing: .12em;}
+    #vcp-root h2 {margin: 16px 0 0; font-size: clamp(20px, 4.6cqi, 28px); line-height: 1.35;}
+    #vcp-root .comparison {display: grid; grid-template-columns: 1fr 2fr; gap: 24px; align-items: center;
+      margin-top: 20px; border-top: 1px solid currentColor; padding-top: 20px;}
+    #vcp-root .total {display: grid; gap: 6px;}
+    #vcp-root strong {font: 600 54px/1 system-ui, sans-serif; letter-spacing: -.045em;}
+    #vcp-root strong span {font-size: 16px; font-weight: 500; letter-spacing: normal;}
+    #vcp-root [data-folio-bars] {margin: 0; font-size: 14px;}
+    #vcp-root [data-folio-axis] {border-radius: 1px;}
+    @container folio-card (width < 440px) {
+      #vcp-root .comparison {grid-template-columns: 1fr; gap: 14px; margin-top: 14px; padding-top: 12px;}
+      #vcp-root .total {display: flex; align-items: baseline; flex-wrap: wrap;}
+      #vcp-root strong {font-size: 32px;}
+    }
+  </style>
+  <header><b>交付记录</b><span>周一至周三</span></header>
+  <h2>周三完成量是周一的两倍</h2>
+  <div class="comparison">
+    <div class="total"><strong>32 <span>项</span></strong>三天合计</div>
+    <div data-folio-bars="项" data-folio-metric="交付量" data-folio-aggregate="sum">
+      <span data-value="7">周一</span>
+      <span data-value="11">周二</span>
+      <span data-value="14">周三</span>
+    </div>
+  </div>
+</div>

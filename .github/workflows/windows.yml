@@ -1,0 +1,152 @@
+name: Windows
+on:
+  push:
+    branches: [main, 'ci/windows-*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Windows ${{ matrix.cpu }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            cpu: AMD64
+            arch: x64
+          - runner: windows-11-arm
+            cpu: ARM64
+            arch: arm64
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.1'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+      - name: Verify native architecture
+        shell: pwsh
+        run: |
+          $os = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+          $python = python -IB -c "import sysconfig; print(sysconfig.get_platform())"
+          if ($LASTEXITCODE -or $python -ne 'win-${{ matrix.cpu }}') { throw "Unexpected Python platform: $python" }
+          $node = node -p "process.platform + '-' + process.arch"
+          Write-Host "Runner: ${{ runner.arch }}, Windows: $os, Node: $node $(node --version)"
+          if ($env:RUNNER_ARCH -ne '${{ matrix.arch }}' -or $os -ne '${{ matrix.arch }}' -or $node -ne "win32-$os") {
+            throw 'A native Windows Node.js runtime is required.'
+          }
+      - name: Check repository files before installing dependencies
+        run: node .github/scripts/check-source.mjs
+      - name: Install locked dependencies
+        id: dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --prefix tests/browser --no-audit --no-fund
+      - name: Select native Edge or Chrome
+        id: browser
+        run: node .github/scripts/windows-browser.mjs
+      - name: Typecheck and compare generated files byte for byte
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: npm run verify
+      - name: Node regression tests
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          npm run check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:NO_COLOR = '1'
+          npm.cmd test | Tee-Object -Variable results
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($results -match '(^|\s)(skipped|cancelled|todo) [1-9][0-9]*$|# (SKIP|TODO)(\s|$)') {
+            throw 'Node regression tests include skipped, cancelled or pending tests'
+          }
+      - name: Browser regression tests
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: npm run test:browser
+      - name: Desktop scaling at 125%, 150% and 200%
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: npm run test:dpi
+      - name: Headless presentation and touch
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: npm run test:presentation
+      - name: Require native fullscreen in the Windows desktop browser
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: node tests/browser/presentation-native.mjs --windows-desktop
+      - name: Install isolated DSH
+        id: dsh
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          foreach ($version in '0.4.0-rc.1', '0.4.0-rc.2') {
+            $prefix = Join-Path $env:RUNNER_TEMP "dsh-$version"
+            npm.cmd install --no-save --no-audit --no-fund --prefix "$prefix" "@deepseek-ai/dsh@$version" 'pnpm@12.30.1'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $entry = Join-Path $prefix 'node_modules\.bin\dsh.cmd'
+            if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw "Missing DSH entry $entry" }
+            $hostPackage = Get-Content -Raw -LiteralPath (Join-Path $prefix 'node_modules\@deepseek-ai\dsh\package.json') | ConvertFrom-Json
+            if ($hostPackage.name -cne '@deepseek-ai/dsh' -or $hostPackage.version -cne $version) { throw 'Unexpected DSH host' }
+            Write-Host "DSH $($hostPackage.version)"
+            if ($version -eq '0.4.0-rc.1') {
+              "DSH_RC1_BIN=$entry" >> $env:GITHUB_ENV
+            } else {
+              "DSH_BIN=$entry" >> $env:GITHUB_ENV
+              (Split-Path $entry) >> $env:GITHUB_PATH
+            }
+          }
+      - name: Build and verify the cross-platform TGZ and its single checksum
+        id: package
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          $version = (Get-Content -Raw -Encoding utf8 -LiteralPath 'package.json' | ConvertFrom-Json).version
+          $assets = Join-Path $env:RUNNER_TEMP '画页 Release'
+          $destination = Join-Path $env:RUNNER_TEMP '画页 Folio'
+          python -IB -X utf8 scripts/release-assets.py build --ref HEAD "$assets"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -IB -X utf8 scripts/release-assets.py verify --ref HEAD "$assets"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -IB -X utf8 scripts/extract-assets.py "$assets" "$destination" "$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tgz = Join-Path $assets "dsh-folio-$version.tgz"
+          "FOLIO_TGZ=$tgz" >> $env:GITHUB_ENV
+      - name: Test packed plugin with isolated DSH and mock personas
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.dsh.outcome == 'success' }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP '画页 安装'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          npm.cmd install --prefix "$dir" --offline --no-save --ignore-scripts --no-audit --no-fund --omit=optional "$env:FOLIO_TGZ"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location (Join-Path $dir 'node_modules\dsh-folio')
+          node tests/integration/aurabot.mjs
+      - name: Install via DSH CLI and inspect plugin details
+        if: ${{ !cancelled() && steps.dsh.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: node tests/integration/dsh.mjs --link --metadata --no-reader
+      - name: Check offline installation and plugin details on DSH rc.1
+        if: ${{ !cancelled() && steps.dsh.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: |
+          $env:DSH_BIN = $env:DSH_RC1_BIN
+          $env:PATH = (Split-Path $env:DSH_BIN) + ';' + $env:PATH
+          node tests/integration/dsh.mjs --link --metadata --no-reader
+      - name: DSH Web chat regression with local model fixtures
+        if: ${{ !cancelled() && steps.dsh.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: |
+          node tests/integration/chat-regression.mjs | Tee-Object -Variable chat
+          if ($LASTEXITCODE -or @($chat)[-1] -cne 'FOLIO_CHAT_PASS=11') { throw 'Incomplete DSH Web chat regression' }
+          if (@($chat | Where-Object { $_ -clike 'FOLIO_SHARED_LIBRARY_PASS=*' }).Count -ne 1 -or
+              $chat -cnotcontains 'FOLIO_SHARED_LIBRARY_PASS=4') { throw 'Incomplete shared library persistence checks' }

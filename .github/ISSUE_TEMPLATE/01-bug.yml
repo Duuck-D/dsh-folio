@@ -1,0 +1,27 @@
+name: 问题反馈
+description: 画页的实际表现和预期不同
+title: "[问题] "
+body:
+  - type: markdown
+    attributes:
+      value: 请使用虚构数据，隐去账户和会话信息。涉及安全问题请先看 SECURITY.md，勿公开细节。
+  - type: input
+    id: environment
+    attributes:
+      label: 使用环境
+      description: 请写出画页、DSH、浏览器及操作系统的版本。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 怎样重现问题？
+      description: 从打开哪个页面开始，依次点了什么？如有必要，可以附一张脱敏截图。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 你希望看到什么，实际看到了什么？
+    validations:
+      required: true

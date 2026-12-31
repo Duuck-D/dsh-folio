@@ -1,0 +1,105 @@
+name: Release draft
+run-name: Draft v${{ inputs.version }} from ${{ inputs.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable version without v (X.Y.Z)'
+        type: string
+        required: true
+      sha:
+        description: 'Full commit SHA of the tested default branch tip'
+        type: string
+        required: true
+      notes:
+        description: 'Release notes in Markdown, without credentials'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-draft-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  TARGET_SHA: ${{ inputs.sha }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+jobs:
+  build:
+    name: Build and verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    outputs:
+      manifest: ${{ steps.inspect.outputs.manifest }}
+    steps:
+      - name: Require default branch and the exact tested commit
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" && "$GITHUB_SHA" == "$TARGET_SHA" ]]
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check target and CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/release-tools.py preflight
+      - name: Build and verify release files
+        run: |
+          mkdir "$RUNNER_TEMP/assets"
+          bash .github/scripts/project-ci.sh build "$RUNNER_TEMP/assets"
+          git diff --exit-code HEAD --
+      - name: Require exactly one cross-platform TGZ and its single-line checksum
+        id: inspect
+        run: python3 -I .github/scripts/release-tools.py inspect "$RUNNER_TEMP/assets"
+
+  draft:
+    name: Upload draft only
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # Public workflow artifacts would make unreleased packages downloadable.
+      # Transfer only hashes and sizes. Recreate the same bytes from the tested
+      # Git blobs without installing dependencies or running lifecycle scripts.
+      - name: Reproduce the verified package offline from the same commit
+        shell: bash
+        env:
+          NPM_CONFIG_OFFLINE: 'true'
+          NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+        run: |
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" && "$GITHUB_SHA" == "$TARGET_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          python3 -IB scripts/release-assets.py build --ref "$TARGET_SHA" "$RUNNER_TEMP/assets"
+          python3 -IB scripts/release-assets.py verify --ref "$TARGET_SHA" "$RUNNER_TEMP/assets"
+          git diff --exit-code HEAD --
+      - name: Compare assets, create draft and download originals for verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_MANIFEST: ${{ needs.build.outputs.manifest }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: python3 -I .github/scripts/release-tools.py draft "$RUNNER_TEMP/assets"

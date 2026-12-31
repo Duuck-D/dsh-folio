@@ -1,0 +1,199 @@
+.fl-album {
+  height: 100%;
+  container: fl-album / inline-size;
+  & .fa-grid {
+    display: grid;
+    height: 100%;
+    grid-template-columns: clamp(324px, 34%, 396px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  & h3 {
+    display: flex;
+    align-items: center;
+    margin: 0;
+    gap: 10px;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  & :is(small, p) {
+    font-size: 12px;
+    font-weight: 450;
+    color: var(--fl-muted);
+  }
+  & .fa-config {
+    min-width: 0;
+    padding: 22px;
+    grid-row: 1 / -1;
+    overflow: auto;
+    background: var(--fl-panel);
+    border-right: 1px solid var(--fl-line);
+    overscroll-behavior: contain;
+  }
+  & .fa-line {
+    display: grid;
+    gap: 6px;
+    font-size: 13px;
+    margin-block: 13px;
+    color: var(--fl-muted);
+  }
+  & .fa-line input {
+    font-size: 14px;
+    padding: 9px 11px;
+    color: var(--fl-ink);
+  }
+  & .fa-palette {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 16px 0 12px;
+  }
+  & .fa-palette button {
+    font-size: 13px;
+    padding: 7px 3px;
+  }
+  & .fa-palette i {
+    display: block;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+  }
+  & .fa-palette button[aria-pressed='true'] {
+    color: var(--fl-accent);
+    border-color: currentColor;
+    background: var(--fl-tint);
+  }
+  & .fa-switches {
+    display: flex;
+    gap: 2px 16px;
+    flex-wrap: wrap;
+    margin-bottom: 17px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--fl-line);
+  }
+  & .fa-switches label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    min-height: 34px;
+    cursor: pointer;
+  }
+  & ol {
+    list-style: none;
+    margin: 12px 0;
+    padding: 0;
+  }
+  & li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 3px;
+    align-items: center;
+    padding: 4px 0;
+  }
+  & li input {
+    padding: 8px;
+    font-size: 13px;
+  }
+  & li button {
+    padding: 0;
+    width: 34px;
+    background: transparent;
+    border-color: transparent;
+    color: var(--fl-accent);
+  }
+  & li button[data-album='pick'] {
+    background: var(--fl-tint);
+    font-size: 13px;
+    margin-right: 4px;
+  }
+  & [data-album='up'] svg {
+    transform: rotate(180deg);
+  }
+  & .fa-preview {
+    min-height: 0;
+    min-width: 0;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: 16px 20px 20px;
+    gap: 12px;
+  }
+  & .fa-preview h3 small {
+    margin-right: auto;
+  }
+  & [data-album='changes'] {
+    overflow: auto;
+    overflow-wrap: anywhere;
+    justify-content: safe center;
+    & p {
+      margin: 0;
+    }
+  }
+  & iframe {
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    border: 1px solid var(--fl-line);
+    background: var(--fl-soft);
+    border-radius: 12px;
+  }
+  & .fa-export {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: var(--fl-panel);
+    border-top: 1px solid var(--fl-line);
+    padding: 14px 20px;
+  }
+  & .fa-export p {
+    flex: 1;
+    min-width: 140px;
+    overflow-wrap: anywhere;
+    margin: 0;
+  }
+  & .fa-export [role='alert'] {
+    color: var(--fl-danger);
+  }
+  & .fa-export button {
+    min-height: 40px;
+  }
+}
+@container fl-album (width < 710px) {
+  .fl-album {
+    & .fa-grid {
+      display: block;
+      height: auto;
+    }
+    & .fa-config {
+      overflow: visible;
+      border: 0;
+      padding: 16px;
+    }
+    & ol {
+      max-height: max(158px, 34dvh);
+      overflow: auto;
+      padding: 2px;
+    }
+    & li button {
+      min-height: 40px;
+      width: 36px;
+    }
+    & .fa-preview {
+      height: max(392px, 78dvh);
+      padding: 12px;
+    }
+    & .fa-export {
+      padding: 12px 16px;
+      justify-content: center;
+    }
+    & .fa-export p {
+      flex-basis: 100%;
+      text-align: center;
+    }
+    & .fa-export button {
+      flex-grow: 1;
+      padding-inline: 8px;
+    }
+  }
+}

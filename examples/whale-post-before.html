@@ -1,0 +1,39 @@
+<div id="vcp-root" class="postcard">
+  <style>
+    :where(#vcp-root) {
+      --vcp-accent: #5269c4;
+      padding: clamp(16px, 5cqi, 36px);
+      background: repeating-linear-gradient(120deg, #6176c8 0 12px, transparent 12px 24px, #f5967b 24px 36px, transparent 36px 48px) top / 100% 6px no-repeat #fff8ea;
+      color: #253566;
+      border-radius: 16px;
+      box-shadow: inset 0 0 0 1px #f0e4cb;
+      font: 15px/1.6 system-ui, "PingFang SC", sans-serif;
+    }
+    #vcp-root header {display: flex; align-items: center; justify-content: space-between; gap: 12px;}
+    #vcp-root h2 {font-size: clamp(16px, 3.8cqi, 25px); letter-spacing: .02em; margin: 0;}
+    #vcp-root p {margin: 4px 0 0;}
+    #vcp-root strong {font-size: 1.5em;}
+    #vcp-root svg {width: min(18%, 84px); flex: none; transform: rotate(8deg);}
+    #vcp-root [data-folio-bars] {margin: 1.2em 0 0; padding-top: 1.2em; border-top: 1px dashed #ccbfa6;}
+    #vcp-root [data-folio-axis] {border-radius: 6px;}
+  </style>
+  <header>
+    <div>
+      <h2>小鲸邮局 · 上周投递</h2>
+      <p>共送达 <strong>118</strong> 封信</p>
+    </div>
+    <svg viewBox="0 0 84 72" aria-hidden="true">
+      <path d="M2 2H82V70H2Z" fill="#fffef8" stroke="#b6a880" stroke-dasharray="3 3"/>
+      <path d="M9 9H75V63H9Z" fill="#9fdbf4"/>
+      <circle cx="56" cy="28" r="12" fill="#fff1ad"/>
+      <path d="M9 47 25 26 40 43 47 38 62 48 75 48V63H9Z" fill="#48abac"/>
+      <path d="M9 47q18-7 35 0t31-1v17H9Z" fill="#546ec7"/>
+      <path d="M15 53h18m-8 5h12m14-3h17" stroke="#98ebed" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+  </header>
+  <div data-folio-bars="封" data-folio-metric="投递量" data-folio-aggregate="sum">
+    <span data-value="46">月牙岛</span>
+    <span data-value="40">珊瑚岛</span>
+    <span data-value="32">薄荷岛</span>
+  </div>
+</div>

@@ -1,0 +1,73 @@
+.vcp-mermaid-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 6px;
+  border-top: 1px solid #e5e7ea;
+}
+#vcp-root .vcp-mermaid-toolbar button {
+  border: 0;
+  background: none;
+  font: 13px/1.5 system-ui;
+  padding: 4px 10px;
+  color: #45536a;
+  cursor: pointer;
+}
+#vcp-root .vcp-mermaid-toolbar button:hover {
+  background: #eef2f6;
+  border-radius: 7px;
+}
+
+[data-folio-inspect] {
+  position: absolute;
+  inset: 0;
+  touch-action: pan-y pinch-zoom;
+  cursor: crosshair;
+  user-select: none;
+  border-radius: 3px;
+}
+[data-folio-inspect]:focus-visible {
+  outline-offset: 5px;
+}
+[data-folio-inspect]:not([data-visible]) > * {
+  display: none;
+}
+[data-folio-rule] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--vcp-accent, currentColor);
+  pointer-events: none;
+}
+[data-folio-mark]:not([hidden]) {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  left: -0.5px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--vcp-accent, #21746f);
+  box-shadow: 0 0 0 2px var(--vcp-paper, #fff);
+}
+[data-folio-bubble] {
+  position: absolute;
+  top: 8px;
+  max-width: 90%;
+  width: max-content;
+  box-sizing: border-box;
+  color: var(--vcp-paper, #fff);
+  background: var(--vcp-ink, #182335);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font:
+    600 13px/1.5 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+[data-folio-bubble][data-below] {
+  top: auto;
+  bottom: 8px;
+}

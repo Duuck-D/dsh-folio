@@ -1,0 +1,5 @@
+# DSH Web 客户端通过 conversation.chat.node 渲染助手正文。
+# 可选的 dsh-better-display.block 随阅读插件的槽位声明自动启停。
+- insert:
+    - id: dsh-folio
+      name: 'dsh-folio'

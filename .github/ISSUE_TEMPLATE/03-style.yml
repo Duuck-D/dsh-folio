@@ -1,0 +1,16 @@
+name: 风格建议
+description: 给画页推荐一种版式或改进现有风格
+title: "[风格] "
+body:
+  - type: textarea
+    id: audience
+    attributes:
+      label: 这张卡给谁看？他们会在哪里阅读？
+      placeholder: 给手机上的读者看一周跑步记录，希望第一眼能看到总里程。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 想改动哪些地方？
+      description: 可以描述色彩、字号、排版或交互。请只附有权公开分享且已脱敏的素材。

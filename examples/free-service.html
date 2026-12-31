@@ -1,0 +1,37 @@
+<div id="vcp-root" class="incident">
+  <style>
+    :where(#vcp-root) {
+      --vcp-accent: #8be9c6;
+      color: #eef8f7;
+      background: #102f33;
+      border-radius: 15px;
+      padding: clamp(16px, 5cqi, 30px);
+      font: 15px/1.65 system-ui, sans-serif;
+    }
+    #vcp-root .status {display: flex; gap: 10px; align-items: center; color: var(--vcp-accent); font-size: 13px;}
+    #vcp-root .status::before {content: ""; width: 8px; height: 8px; background: currentColor;
+      border-radius: 50%; box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 16%, transparent);}
+    #vcp-root h2 {margin: 10px 0 5px; font-size: clamp(21px, 5cqi, 28px); line-height: 1.35;}
+    #vcp-root p {margin: 0;}
+    #vcp-root ol {display: grid; grid-template-columns: repeat(3, 1fr); margin: 24px 0 0; padding: 0; list-style: none;}
+    #vcp-root li {position: relative; font-size: 14px; padding: 14px 8px 0 0; border-top: 1px solid color-mix(in srgb, currentColor 33%, transparent);}
+    #vcp-root li::before {content: ""; position: absolute; width: 9px; height: 9px;
+      border-radius: 50%; background: currentColor; top: -5px; left: 0;}
+    #vcp-root li:last-child::before, #vcp-root time {color: var(--vcp-accent);}
+    #vcp-root time {display: block; font: 600 14px/1.65 ui-monospace, monospace;}
+    @container folio-card (width < 425px) {
+      #vcp-root ol {grid-template-columns: 1fr; margin-top: 16px;}
+      #vcp-root li {display: grid; grid-template-columns: 4em 1fr; padding: 4px 0 4px 15px;
+        border-top: 0; border-left: 1px solid color-mix(in srgb, currentColor 33%, transparent);}
+      #vcp-root li::before {left: -5px; top: 11px;}
+    }
+  </style>
+  <div class="status">搜索服务 · 观察结束</div>
+  <h2>查询已恢复正常</h2>
+  <p>索引更新导致部分查询变慢，持续 8 分钟。</p>
+  <ol aria-label="处置记录">
+    <li><time>10:02</time>检测到延迟</li>
+    <li><time>10:10</time>查询恢复</li>
+    <li><time>10:30</time>未再出现延迟</li>
+  </ol>
+</div>

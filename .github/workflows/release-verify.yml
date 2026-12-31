@@ -1,0 +1,45 @@
+name: Release verification
+run-name: Verify ${{ github.event.release.tag_name || inputs.tag }} downloads
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published stable tag (vX.Y.Z)'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  RELEASE_ID: ${{ github.event.release.id }}
+
+jobs:
+  verify:
+    name: Verify published downloads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Require a stable release tag
+        shell: bash
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Download release assets and check identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/release-tools.py download "$RUNNER_TEMP/assets"
+      - name: Verify the full TGZ and its files against the tagged sources
+        run: bash .github/scripts/project-ci.sh verify "$RUNNER_TEMP/assets"

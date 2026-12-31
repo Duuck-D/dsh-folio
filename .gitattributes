@@ -1,0 +1,13 @@
+# Source, fixtures and scripts must use the same line endings on Windows.
+* text=auto eol=lf
+
+# These files are byte-checked by npm run verify. Keep literal whitespace in
+# minified library strings intact and show source diffs in pull requests.
+lib/*.js -text linguist-generated=true
+lib/client.js -diff
+assets/vendor/folio-*.js -text -diff linguist-generated=true
+assets/vendor/charts/*.js -text -diff linguist-generated=true
+assets/vendor/vcp-themes.js -text -diff linguist-generated=true
+THIRD_PARTY_NOTICES.txt -text linguist-generated=true
+*.woff2 binary
+*.png binary

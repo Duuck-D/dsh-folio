@@ -1,0 +1,142 @@
+body {
+  margin: 0;
+  background: #e9eff3;
+  color: var(--ink);
+  font:
+    16px/1.6 system-ui,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+main {
+  max-width: 828px;
+  margin: auto;
+  padding: clamp(8px, 2.5vw, 24px);
+}
+section {
+  padding: clamp(14px, 4vw, 34px);
+  background: white;
+  border-radius: 14px;
+  box-shadow: 0 4px 16px #14345013;
+  scroll-margin-top: clamp(8px, 2.5vw, 24px);
+}
+@media screen {
+  @supports selector(:has(:target)) {
+    section:not(:target) {
+      display: none;
+    }
+    main:not(:has(section:target)) > section:first-child {
+      display: block;
+    }
+  }
+}
+h1 {
+  font-size: clamp(21px, 4vw, 32px);
+  line-height: 1.4;
+  margin: 8px 0 24px;
+}
+small {
+  font-weight: 600;
+}
+.cover {
+  background: var(--mist);
+  padding: 0;
+  overflow: hidden;
+}
+.cover header {
+  padding: 9% 9% 0;
+}
+.cover h1 {
+  font-size: clamp(26px, 6.5vw, 54px);
+  font-family: Charter, 'Songti SC', 'SimSun', serif;
+  margin: 9% 0 2%;
+}
+.cover p {
+  font-size: clamp(15px, 2.7vw, 22px);
+  margin: 0;
+}
+.cover svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.cover nav {
+  position: relative;
+  margin: -1px 0 0;
+  padding: 8px 4% 18px;
+  color: white;
+  background: var(--ink);
+  border: 0;
+}
+a {
+  text-decoration: none;
+  color: inherit;
+}
+a:hover,
+a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid #dfe7ea;
+  font-size: 14px;
+}
+nav a {
+  padding: 10px 7px;
+  font-weight: 600;
+}
+nav span {
+  margin-left: auto;
+  padding: 0 6px;
+}
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+li {
+  border-top: 1px solid #dfe7ea;
+}
+li a {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 14px 2px;
+}
+.card {
+  color: #1c2c34;
+  color-scheme: light;
+  contain: paint;
+  overflow: auto;
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    background: #141b2b;
+  }
+}
+@media print {
+  body {
+    background: white;
+  }
+  main {
+    padding: 0;
+  }
+  section {
+    box-shadow: none;
+    break-after: page;
+  }
+  section:last-child {
+    break-after: auto;
+  }
+  nav a {
+    display: none;
+  }
+}

@@ -1,0 +1,106 @@
+.vcp-collection .fl-backup {
+  max-width: 980px;
+  padding: clamp(16px, 3.4vw, 44px);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  & .fl-backup-stats {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 14px 26px;
+    padding: 0 4px 24px;
+    & strong {
+      display: block;
+      font-weight: 630;
+      font-size: 15px;
+    }
+  }
+  & .fl-backup-columns {
+    display: grid;
+    gap: 18px;
+    grid-template-columns: repeat(auto-fit, minmax(min(335px, 100%), 1fr));
+    align-items: start;
+    & > section {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: clamp(16px, 2.6vw, 28px);
+      border-radius: 16px;
+      border: 1px solid var(--fl-line);
+      background: var(--fl-panel);
+    }
+  }
+  & h2,
+  & label,
+  & .fl-backup-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  & h2 {
+    font-size: 17px;
+    font-weight: 650;
+    & svg {
+      color: var(--fl-accent);
+    }
+  }
+  & select {
+    flex: 1;
+  }
+  & small,
+  & .fl-backup-list b {
+    color: var(--fl-muted);
+    font-size: 13px;
+    font-weight: 450;
+  }
+  & .fl-backup-list {
+    padding-block-start: 12px;
+    border-top: 1px solid var(--fl-line);
+    & ul {
+      margin: 12px 0;
+      padding: 4px 12px;
+      list-style: none;
+      overflow-y: auto;
+      max-height: min(32dvh, 260px);
+      border-radius: 10px;
+      background: var(--fl-soft);
+    }
+    & li {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: center;
+      padding: 8px 0;
+      font-size: 13px;
+    }
+    & li + li {
+      border-top: 1px solid var(--fl-line);
+    }
+    & b {
+      flex: none;
+    }
+    & b.fl-new {
+      color: var(--fl-accent);
+      font-weight: 650;
+    }
+  }
+  & .fl-backup-actions {
+    justify-content: end;
+    flex-wrap: wrap;
+  }
+  & .fl-backup-status {
+    position: sticky;
+    bottom: 0;
+    margin-top: 12px;
+    color: var(--fl-accent);
+    background: var(--fl-bg);
+    & p:not(:empty) {
+      padding: 12px;
+    }
+  }
+  & [role='alert'],
+  & .fl-backup-list b.fl-danger {
+    color: var(--fl-danger);
+  }
+}

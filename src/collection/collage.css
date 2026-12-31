@@ -1,0 +1,205 @@
+.fl-collage {
+  height: 100%;
+  container: fl-collage / inline-size;
+  font-variant-numeric: tabular-nums;
+  & .fl-composer {
+    display: grid;
+    grid-template-columns: clamp(300px, 32%, 360px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
+  }
+  & :is(.fl-settings, .fl-poster) {
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: clamp(16px, 2.4cqi, 28px);
+  }
+  & h3 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 0 0 14px;
+    font-size: 15px;
+    font-weight: 650;
+    flex-wrap: wrap;
+  }
+  & :is(small, p) {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 450;
+    color: var(--fl-muted);
+  }
+  & .fl-settings {
+    background: var(--fl-panel);
+    border-right: 1px solid var(--fl-line);
+  }
+  & .fl-order {
+    padding: 2px;
+    margin: 0 0 20px;
+    max-height: max(170px, 42dvh);
+    overflow: auto;
+    list-style: none;
+  }
+  & .fl-order li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 3px;
+    align-items: center;
+    padding-block: 6px;
+    border-bottom: 1px solid var(--fl-line);
+  }
+  & .fl-order li span {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    font-size: 12px;
+    color: var(--fl-accent);
+    background: var(--fl-tint);
+    border-radius: 7px;
+  }
+  & .fl-order strong {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    margin-inline: 6px;
+    font-size: 13px;
+    font-weight: 560;
+  }
+  & .fl-order button {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    border: none;
+    color: var(--fl-accent);
+    background: transparent;
+  }
+  & .fl-order button:hover:enabled {
+    background: var(--fl-tint);
+  }
+  & .fl-order button:disabled {
+    color: var(--fl-muted);
+    opacity: 0.35;
+  }
+  & [data-move='up'] svg {
+    transform: rotate(180deg);
+  }
+  & input {
+    margin: 0;
+    accent-color: var(--fl-accent);
+    cursor: pointer;
+  }
+  & .fl-gap {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 550;
+  }
+  & .fl-gap span {
+    color: var(--fl-accent);
+    font-size: 13px;
+  }
+  & .fl-gap input {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    height: 28px;
+    padding: 0;
+  }
+  & .fl-disclosures {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 40px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  & .fl-disclosures input {
+    width: 16px;
+    height: 16px;
+  }
+  & button[data-export='poster'] {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    min-height: 42px;
+    font-size: 14px;
+    font-weight: 580;
+    margin: 18px 0 8px;
+    padding: 8px;
+    background: var(--fl-accent);
+    border: none;
+    border-radius: 10px;
+    color: var(--fl-panel);
+  }
+  & button[data-export='poster']:enabled:hover {
+    filter: brightness(1.08);
+  }
+  & .fl-settings p {
+    text-align: center;
+  }
+  & .fl-poster {
+    background: var(--fl-soft);
+    outline-offset: -3px;
+  }
+  & .fl-poster:focus-visible {
+    outline: 2px solid var(--fl-accent);
+  }
+  & .fl-poster h3,
+  & .fl-poster img {
+    max-width: 760px;
+    margin-inline: auto;
+  }
+  & .fl-poster img {
+    display: block;
+    width: 100%;
+    height: auto;
+    box-shadow:
+      0 4px 20px #14204b12,
+      0 0 0 1px var(--fl-line);
+  }
+  & .fl-poster p {
+    color: var(--fl-danger);
+    font-size: 14px;
+  }
+  & .fl-poster button {
+    margin-inline-start: 8px;
+  }
+}
+@container fl-collage (width < 690px) {
+  .fl-collage {
+    & .fl-composer {
+      display: block;
+      height: auto;
+    }
+    & :is(.fl-settings, .fl-poster) {
+      overflow: visible;
+      padding: 16px;
+    }
+    & .fl-settings {
+      border-right: none;
+      border-bottom: 1px solid var(--fl-line);
+    }
+    & .fl-order {
+      margin-bottom: 14px;
+      max-height: max(165px, 32dvh);
+    }
+    & .fl-order button {
+      width: 40px;
+      height: 40px;
+    }
+    & button[data-export='poster'] {
+      margin-top: 10px;
+    }
+  }
+}

@@ -1,0 +1,16 @@
+name: 功能许愿
+description: 说说你希望画页帮你完成的事
+title: "[许愿] "
+body:
+  - type: textarea
+    id: wish
+    attributes:
+      label: 你的愿望是什么？
+      placeholder: 每个月都要给读书会做一张书单，我想……
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 现在是怎么做的？哪一步最麻烦？
+      description: 用虚构的例子就好，不必提供真实会话或私人文件。

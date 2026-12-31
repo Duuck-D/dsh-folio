@@ -1,0 +1,42 @@
+name: CI
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Source checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Test release controls offline
+        run: python3 -I .github/scripts/release-test.py
+      - name: Run source checks and build the cross-platform TGZ and checksum
+        run: |
+          mkdir "$RUNNER_TEMP/assets"
+          bash .github/scripts/project-ci.sh build "$RUNNER_TEMP/assets"
+      - name: Verify the original bytes without publishing
+        run: |
+          export VERSION
+          VERSION=$(node -p "require('./package.json').version")
+          python3 -I .github/scripts/release-tools.py inspect "$RUNNER_TEMP/assets"
+          bash .github/scripts/project-ci.sh verify "$RUNNER_TEMP/assets"
+          git diff --exit-code HEAD --

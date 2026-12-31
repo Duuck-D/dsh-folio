@@ -1,0 +1,384 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Folio 浏览器回归</title>
+<style>
+  body { margin: 0; font: 13px/1.5 -apple-system, "PingFang SC", sans-serif; }
+  #scroller { position: relative; height: 600px; overflow: auto; border: 1px solid #ccc; }
+  #mount .t,#mount span{font-size:9px!important;line-height:.8!important}
+  #log { font-size: 11px; white-space: pre-wrap; color: #555; }
+</style>
+</head>
+<body>
+<div id="scroller" data-conversation-scroll data-conversation-session="test-chat">
+  <div style="height:3000px;background:linear-gradient(#f7f7f7,#eee)"></div>
+  <div id="mount"></div>
+  <div id="fixture-tools" hidden></div>
+  <div style="height:800px"></div>
+</div>
+<pre id="log"></pre>
+<script src="/nx/react/umd/react.development.js"></script>
+<script src="/nx/react-dom/umd/react-dom.development.js"></script>
+<script>
+// Register the shipped DSH loader, then inspect actual DOM and CSS in each card.
+function folioAll(selector,scope=document){
+  return [...scope.querySelectorAll('[data-vcp-card]')].flatMap(el=>el.shadowRoot?[...el.shadowRoot.querySelectorAll(selector)]:[])
+}
+function folio(selector,scope){return folioAll(selector,scope)[0]||null}
+function shellOf(el){return el.getRootNode().host.closest('.vcp-shell')}
+window.__H = { logs: [], captured: null, reactRoot: null, colorAtMount: null }
+function log() {
+  var s = Array.prototype.map.call(arguments, function (a) {
+    return typeof a === 'string' ? a : JSON.stringify(a)
+  }).join(' ')
+  window.__H.logs.push(s)
+  document.getElementById('log').textContent = window.__H.logs.join('\n')
+}
+window.onerror = function (m, f, l) { log('WINDOW-ERROR ' + m + ' @' + (f || '') + ':' + (l || '')) }
+window.addEventListener('unhandledrejection', function (e) {
+  log('UNHANDLED-REJECTION ' + ((e.reason && e.reason.message) || e.reason))
+})
+
+// ---- 1. 模拟 DSH client bundle 的模块装载 ----
+window.__ModuleLoader__ = { load: function (m) { window.__H.module = m } }
+function requireShim(name) {
+  if (name === 'react') return window.React
+  if (name === 'react-dom') return window.ReactDOM
+  throw new Error('harness: 无模块 ' + name)
+}
+var registrations = new Map()
+var slotsStub = {
+  inject: function (name, fn) { return fn() },
+  register: function (desc, comp) {
+    if (registrations.has(desc.name)) throw new Error('重复注册 ' + desc.name)
+    registrations.set(desc.name, {desc:desc, comp:comp})
+    // Isolated card and workspace tests drive the standalone block selector.
+    if (desc.name === 'dsh-better-display.block') window.__H.captured = function Blocks({node,sessionId}) {
+      const key=node.id?'chat-'+node.id:undefined
+      const item={...node,kind:'assistant-step',key}
+      const useChat=select=>select({nodes:{get: id=>id===key?item:undefined}})
+      return React.createElement('div',{'data-reader-key':key},node.data.blocks.map((block,index) => {
+        const props = {block, sessionId, useChat, source:'assistant', streaming:node.data.status==='running',
+          presentation:{startedAt:node.data.time,interrupted:node.data.status==='interrupted'}}
+        const matched = desc.select(props)
+        return matched ? React.createElement(comp,{key:index,...props,matched}) : block.text
+      }))
+    }
+    return function () {
+      if (desc.name === 'dsh-better-display.block') window.__H.captured = null
+      registrations.delete(desc.name)
+    }
+  },
+}
+var fakeCtx = { get: function (k) { return k === 'slots' ? slotsStub : undefined }, slots: slotsStub }
+
+// ---- 2. 探针 ----
+function sheetInfo(scope) {
+  var out = []
+  var sts = scope.querySelectorAll('style')
+  for (var i = 0; i < sts.length; i++) {
+    var s = sts[i]
+    var n = -1
+    try { n = s.sheet ? s.sheet.cssRules.length : -1 } catch (e) { n = 'ERR' }
+    out.push({ len: (s.textContent || '').length, rules: n })
+  }
+  return out
+}
+window.__health = function () {
+  var roots = folioAll('#vcp-root')
+  var cards = []
+  for (var i = 0; i < roots.length; i++) {
+    var r = roots[i]
+    var cs = getComputedStyle(r)
+    var txt = r.querySelector('span')
+    var tcs = txt ? getComputedStyle(txt) : null
+    cards.push({
+      id: r.getRootNode().host.dataset.vcpCard,
+      bg: cs.backgroundColor,
+      radius: cs.borderTopLeftRadius,
+      padTop: cs.paddingTop,
+      vcpBase: (cs.getPropertyValue('--vcp-base') || '').trim(),
+      preset: r.getAttribute('data-vcp-preset') || '',
+      styleSheets: sheetInfo(r.getRootNode()),
+      weight:tcs?.fontWeight,
+      text: tcs ? { fontSize: tcs.fontSize, lineHeight: tcs.lineHeight } : null,
+    })
+  }
+  return {
+    cardCount: cards.length,
+    liteCount: document.querySelectorAll('#mount > div').length,
+    colorEngine: !!(window.__vcpColor || window.VCPColorEngine),
+    engineReady: performance.getEntriesByType("resource").some(e=>e.name.includes("folio-render.js")),
+    cards: cards,
+  }
+}
+
+// ---- 3. 测试卡 ----
+var CARD_PLAIN = [
+  '<div id="vcp-root" style="box-sizing:border-box;width:100%">',
+  '<style>',
+  '#vcp-root{background:#0a640a;border-radius:20px;padding:24px;color:#fff;box-sizing:border-box}',
+  '#vcp-root .t{font-size:20px;font-weight:700}',
+  '</style>',
+  '<span class="t">probe-card</span>',
+  '</div>',
+].join('\n')
+var CARD_PRESET = [
+  '<div id="vcp-root" data-vcp-preset="editorial" style="box-sizing:border-box;width:100%">',
+  '<span>preset-card</span>',
+  '</div>',
+].join('\n')
+var CARD_SIBLING = [
+  '<div id="vcp-root" style="box-sizing:border-box;width:100%">',
+  '<span>sibling-card</span>',
+  '<style>',
+  '#vcp-root{background:#101820;border-radius:18px;padding:20px;color:#f5f5f5;box-sizing:border-box}',
+  '#vcp-root span{font-size:22px;line-height:1.15;letter-spacing:.02em;font-weight:800}',
+  '</style></div>',
+  '<style>#vcp-root span{font-size:44px!important}</style>',
+].join('\n')
+
+// ---- 4. 挂载 / 滚动 ----
+// The general rendering fixture uses the native assistant row. Keep the
+// toolbar in this scroll container without adding it to the measured card.
+function NativeAnswer({text,status}) {
+  const nodes=React.useMemo(()=>new Map(),[])
+  const useChat=select=>select({nodes})
+  const Toolbar=registrations.get('conversation.input.left').comp
+  const row=chatRow(nodes,text,{status})
+  return React.createElement(React.Fragment,null,row,
+    ReactDOM.createPortal(React.createElement(Toolbar,{sessionId:'test-chat',useChat}),document.getElementById('fixture-tools')))
+}
+
+// Dormant adapter fixture, kept apart from native message rendering.
+// Better Display owns the Markdown DOM and can reveal less than it has
+// received. Feed the real toolbar a stable Chat index, as in the Web client.
+function ReadingAnswer({text, status, options}) {
+  const h=React.createElement
+  const {start=0, key='reader-node', prefix=[], children=[text], shown=text.length,
+    owner='dsh-better-display', kind='body', transform, visible=true, before=[]}=options
+  const nodes=React.useMemo(()=>{
+    const store=new Map(), listeners=new Set()
+    window.__H.readerListeners=listeners
+    store.source=()=>({subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)}})
+    return store
+  },[])
+  React.useLayoutEffect(()=>{for(const notify of window.__H.readerListeners)notify()})
+  const block={kind:'text',text}
+  nodes.clear()
+  nodes.set(key,{key,id:'reply',kind:'assistant-step',data:{status,time:100,blocks:[...prefix,block]}})
+  const useChat=select=>select({nodes})
+  const slots=registrations.get('dsh-better-display.block')
+  const props={source:'assistant',block,liveText:true,streaming:status==='running',useChat,sessionId:'test-chat'}
+  const matched=slots?.desc.select(props)
+  const prose=h('div',{'data-reader-text':'','data-reader-text-kind':kind,'data-received-length':text.length,
+    'data-shown-length':shown,'data-text-transform':transform},h('div',{className:'fixture_markdown'},children))
+  const content=h('div',{'data-slot':'dsh-better-display.block','data-plugin':matched?'dsh-folio':owner},
+    matched?h(slots.comp,{...props,matched}):prose)
+  const answer=h('article',{'data-reader-body':'','data-reader-key':key,'data-reader-source-start':start,'data-answer-status':status},
+    h('div',{'data-plugin':'dsh-better-display'},h('div',{'data-streaming':status==='running'||undefined},...before,content)))
+  const Toolbar=registrations.get('conversation.input.left').comp
+  return h(React.Fragment,null,h('div',{'data-dsh-better-display':''},visible?answer:null),
+    ReactDOM.createPortal(h(Toolbar,{sessionId:'test-chat',useChat}),document.getElementById('fixture-tools')))
+}
+function renderMessage(text,status) {
+  mountAnswer(NativeAnswer,text,status)
+}
+function renderReadingMessage(text,status,options={}) {
+  mountAnswer(ReadingAnswer,text,status,options)
+}
+function mountAnswer(Answer, text, status, options) {
+  if (!window.__H.reactRoot) {
+    document.getElementById('scroller').scrollTop = 2900 // 先滚到卡位（视口内）
+    window.__H.reactRoot = ReactDOM.createRoot(document.getElementById('mount'))
+  }
+  window.__H.reactRoot.render(React.createElement(Answer,{text,status:status==='done'?'settled':status,options}))
+}
+window.__mount = function (kind) {
+  if (!registrations.has('conversation.input.left')) throw new Error('对话工具栏未注册')
+  window.__H.colorAtMount = !!(window.__vcpColor || window.VCPColorEngine)
+  var html = kind === 'preset' ? CARD_PRESET : kind === 'sibling' ? CARD_SIBLING : CARD_PLAIN
+  renderMessage(html, 'done')
+  return 'mounted'
+}
+window.__scrollTo = function (y) {
+  var s = document.getElementById('scroller')
+  s.scrollTop = y
+  return s.scrollTop
+}
+window.__wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms) }) }
+
+// ---- 5. 引导真 client.js ----
+window.__boot = function () {
+  return new Promise(function(resolve,reject) {
+    var script = document.createElement('script')
+    script.src = '/plugin/lib/client.js'
+    script.onload = resolve
+    script.onerror = reject
+    document.head.appendChild(script)
+  }).then(function () {
+    var m = window.__H.module
+    if (!m) throw new Error('__ModuleLoader__.load 未被调用')
+    if (m.id !== 'dsh-folio') throw new Error('客户端模块标识不匹配')
+    var exp = m.factory(requireShim)
+    __H.dispose = exp.apply(fakeCtx)
+
+    log('boot ok engineReady=' + performance.getEntriesByType("resource").some(e=>e.name.includes("folio-render.js")) + ' toolbar=' + registrations.has('conversation.input.left'))
+    return true
+  })
+}
+
+function verdict(checks, details) {
+  var failed = Object.keys(checks).filter(function (k) { return !checks[k] })
+  return { pass: failed.length === 0, failed: failed, checks: checks, details: details }
+}
+
+// ---- 6. 场景 ----
+// A：历史卡冷挂载（视口外 = 占位）→ 滚入触发 IO 升级 → 后处理必须补跑、样式必须完好
+window.__runA = async function () {
+  await window.__boot()
+  await window.__wait(300)
+
+  // 视口外挂载：把卡放到 3000px 处（超出 1600px 的预取距离），先用等高占位
+  document.getElementById('scroller').scrollTop = 0
+  window.__H.reactRoot = ReactDOM.createRoot(document.getElementById('mount'))
+  window.__H.reactRoot.render(React.createElement(window.__H.captured, {
+    node: { data: { blocks: [{ kind: 'text', text: CARD_PLAIN }], status: 'done' } },
+  }))
+  await window.__wait(350)
+  var before = window.__health()
+  window.__scrollTo(2900)
+  await window.__wait(600)
+  var after = window.__health()
+  var c = after.cards[0] || {}
+  return verdict({
+    '冷挂载时是占位（未提前全量渲染）': before.cardCount === 0,
+    '滚入后升级成卡片': after.cardCount === 1,
+    '卡片字体和字号独立于宿主':c.text?.fontSize==='20px'&&c.weight==='700',
+    '离屏未请求渲染器': !before.engineReady,
+    '背景/圆角/内边距都在': c.bg === 'rgb(10, 100, 10)' && c.radius === '20px' && c.padTop === '24px',
+    '卡内样式表已被 CSSOM 收录': (c.styleSheets || []).every(function (s) { return s.len === 0 || s.rules > 0 }),
+  }, { before: before, after: after })
+}
+
+// B：配色引擎晚到（测试服务延迟 2 秒）→ 挂载时缺变量（坏）→ 引擎到位后必须自愈
+window.__runB = function () {
+  return window.__boot().then(function () { return window.__wait(250) }).then(function () {
+
+    window.__mount('preset')
+    return window.__wait(350)
+  }).then(function () {
+    var atMount = window.__health()
+    return window.__wait(4500).then(function () {
+      var healed = window.__health()
+      var c0 = atMount.cards[0] || {}
+      var c1 = healed.cards[0] || {}
+      return verdict({
+        '前提：挂载时引擎未到（确实缺样式）': window.__H.colorAtMount === false && c0.bg === 'rgba(0, 0, 0, 0)',
+        '引擎到位后背景已补上': c1.bg !== 'rgba(0, 0, 0, 0)' && !!c1.bg,
+        '色板变量已注入': !!c1.vcpBase,
+        '保持宿主全局变量独立': !window.VCPColorEngine && !window.__vcpColor,
+        '圆角/内边距已补上': c1.radius === '16px' && c1.padTop === '20px',
+      }, { atMount: atMount, healed: healed, colorAtMount: window.__H.colorAtMount })
+    })
+  })
+}
+
+// C：只保留根节点内部的样式，卡外同名样式由宿主按原文显示
+window.__runC = function () {
+  return window.__boot().then(function () { return window.__wait(250) }).then(function () {
+
+    window.__mount('sibling')
+    return window.__wait(900)
+  }).then(function () {
+    var h = window.__health()
+    var c = h.cards[0] || {}
+    var t = c.text || {}
+    return verdict({
+      '宿主字体没有渗入': c.weight === '800',
+      '背景/圆角/内边距正确': c.bg === 'rgb(16, 24, 32)' && c.radius === '18px' && c.padTop === '20px',
+      '字号只取自卡内': t.fontSize === '22px' && document.getElementById('mount').textContent.includes('44px!important'),
+      '行高没被 inherit 顶掉': parseFloat(t.lineHeight) > 24 && parseFloat(t.lineHeight) < 27,
+    }, { health: h })
+  })
+}
+
+// Interleave two actual slot instances. Their source ids intentionally match.
+window.__runE=async function(){
+  await __boot()
+  __scrollTo(2900)
+  const root=ReactDOM.createRoot(document.getElementById('mount'))
+  const first='<div id="vcp-root"><style>#vcp-root{background:#123456;border-radius:9px}#vcp-root .t{font-size:17px}</style><span class="t">A'
+  const other='<div id="vcp-root"><style>#vcp-root{background:#654321;border-radius:5px}</style><span class="t">B</span></div>'
+  function draw(a,b,done=false){
+    root.render([a,b].filter(Boolean).map((text,i)=>React.createElement(__H.captured,{key:i,node:{id:'m'+i,data:{blocks:[{kind:'text',text}],status:done||i===1?'settled':'running'}}})))
+  }
+  draw(first)
+  await until(()=>folio('.t'))
+  const a=folio('#vcp-root')
+  const slot=a.getRootNode().host
+  draw(first,other)
+  await until(()=>folioAll('.t').length===2)
+  const b=folioAll('#vcp-root')[1]
+  draw(first+'2',other)
+  await until(()=>folio('.t')?.textContent==='A2')
+  draw(first+'23</span></div>',other,true)
+  await until(()=>folio('.t')?.textContent==='A23')
+  const current=folioAll('#vcp-root')
+  return verdict({
+    '交错后收尾保留两个实际 DOM':a===current[0]&&b===current[1],
+    '独立的组件与影子根':slot!==b.getRootNode().host&&a.getRootNode()!==b.getRootNode(),
+    '第一张颜色和字号':getComputedStyle(a).backgroundColor==='rgb(18, 52, 86)'&&getComputedStyle(a.querySelector('.t')).fontSize==='17px',
+    '第二张颜色和圆角':getComputedStyle(b).backgroundColor==='rgb(101, 67, 33)'&&getComputedStyle(b).borderRadius==='5px'
+  },__health())
+}
+</script>
+<script src="/h/scenarios.js"></script>
+<script src="/h/compare.js"></script>
+<script src="/h/directory.js"></script>
+<script src="/h/reuse.js"></script>
+<script src="/h/materials.js"></script>
+<script src="/h/collection.js"></script>
+<script src="/h/collection-tools.js"></script>
+<script src="/h/regions.js"></script>
+<script src="/h/revision.js"></script>
+<script src="/h/presentation.js"></script>
+<script src="/h/backup.js"></script>
+<script src="/h/continuity.js"></script>
+<script src="/h/album.js"></script>
+<script src="/h/workspace.js"></script>
+<script src="/h/workspace-meta.js"></script>
+<script>
+var scenario = new URLSearchParams(location.search).get('scenario') || 'A'
+var runners = { A: window.__runA, B: window.__runB, C: window.__runC, E: window.__runE }
+localStorage.clear()
+sessionStorage.clear()
+if (scenario === 'OFF') {
+  localStorage.setItem('dsh.dsh-folio.render','1')
+  fakeCtx.connection={rpc:{call:async()=>({value:{render:false,aesthetic:false}})}}
+}
+Object.assign(runners,additionalScenarios)
+function hasCodeNotice(doc) {
+  const notices = doc.querySelectorAll('[data-folio-code-license]')
+  return notices.length === 1 &&
+    notices[0].querySelector('pre')?.textContent.trim() === __H.license &&
+    notices[0].textContent.includes('仅适用于画页随文件提供的代码和样式') &&
+    notices[0].textContent.includes('不涵盖作品内容')
+}
+window.__runPromise = import('/h/vault.mjs').then(async ({createVault}) => {
+  if (!Object.hasOwn(runners,scenario)) throw Error("未启用的场景 " + scenario)
+  const license = await fetch('/plugin/LICENSE')
+  if (!license.ok) throw Error('未找到 MIT 许可')
+  __H.license = (await license.text()).replaceAll('\r\n','\n').trim()
+  window.__vault = createVault()
+  return runners[scenario]()
+})
+window.__runPromise.then(function (r) {
+  window.__RESULT = Object.assign({ scenario: scenario }, r)
+}).catch(function (e) {
+  window.__RESULT = { scenario: scenario, pass: false, error: String((e && e.stack) || e) }
+})
+</script>
+</body>
+</html>

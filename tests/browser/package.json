@@ -1,0 +1,14 @@
+{
+  "name": "dsh-folio-browser-tests",
+  "private": true,
+  "type": "module",
+  "description": "Folio · 画页的 DSH Web 浏览器回归测试。",
+  "scripts": {
+    "test": "node run.mjs",
+    "serve": "node serve.mjs"
+  },
+  "devDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}
