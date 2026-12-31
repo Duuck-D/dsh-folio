@@ -43,7 +43,7 @@ github:Duuck-D/dsh-folio
 dsh plugin --profile web add github:Duuck-D/dsh-folio
 ```
 
-不指定版本时，DSH 在安装时读取默认分支，可能包含尚未正式发布的改动。安装后不会自动跟随最新的 GitHub Release 更新。若想使用某个稳定版，请等相应标签创建后指定版本，例如在插件页填 `github:Duuck-D/dsh-folio#v1.0.0`，或执行以下命令。
+未指定版本时，DSH 会从默认分支安装，可能包含尚未发布的改动。安装后不会自动更新到最新正式版。若想安装指定的稳定版，可在安装地址末尾加上版本标签。以 v1.0.0 为例，在插件页填入 `github:Duuck-D/dsh-folio#v1.0.0`，或执行以下命令。
 
 ```sh
 dsh plugin --profile web add "github:Duuck-D/dsh-folio#v1.0.0"
@@ -70,7 +70,7 @@ dsh.cmd plugin --profile web add "link:$((Get-Location).Path)" --offline
 <details>
 <summary>使用通用 TGZ 安装包（含离线安装）</summary>
 
-**Windows（AMD64 和 ARM64）、macOS 和 Linux 共用同一个安装包。** 正式版发布后，可从对应版本的 GitHub Release 下载安装包和校验清单。以 1.0.0 为例，将 `dsh-folio-1.0.0.tgz` 和 `SHA256SUMS.txt` 放在同一目录。
+**Windows（AMD64 和 ARM64）、macOS 和 Linux 共用同一个安装包。** 从 [GitHub Releases](https://github.com/Duuck-D/dsh-folio/releases) 下载安装包和校验清单。以 v1.0.0 为例，将 `dsh-folio-1.0.0.tgz` 和 `SHA256SUMS.txt` 放在同一目录。
 
 **先校验** `SHA256SUMS.txt` 只有一行，记录安装包的 SHA-256 和文件名。在下载目录按系统执行下列命令，校验不通过请勿安装。
 
