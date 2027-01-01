@@ -1,0 +1,79 @@
+name: Plugin index
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-index
+  cancel-in-progress: false
+
+env:
+  EXPECTED_TAG: ${{ github.event.release.tag_name }}
+  EXPECTED_SHA: ${{ github.event_name == 'release' && github.sha || '' }}
+
+jobs:
+  build:
+    name: Build plugin index
+    if: >-
+      ${{ github.repository == 'Duuck-D/dsh-folio' && github.event.repository.default_branch == 'main' &&
+          ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      source: ${{ steps.build.outputs.source }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      # Read the entire tag history as Git objects. Only run the scripts from main.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Test plugin index generation and publishing offline
+        run: node --test .github/scripts/plugin-index.test.mjs .github/scripts/publish-index.test.mjs
+      - name: Build from published releases
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source_sha=$(git rev-parse HEAD)
+          [[ "$GITHUB_EVENT_NAME" == release || "$source_sha" == "$GITHUB_SHA" ]]
+          node .github/scripts/plugin-index.mjs > "$RUNNER_TEMP/index.json"
+          echo "source=$source_sha" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$RUNNER_TEMP/index.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish plugin index
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Reproduce the index and update only the plugin-index branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.build.outputs.source }}
+          INDEX_SHA256: ${{ needs.build.outputs.digest }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          node .github/scripts/plugin-index.mjs > "$RUNNER_TEMP/index.json"
+          node .github/scripts/publish-index.mjs "$RUNNER_TEMP/index.json"
