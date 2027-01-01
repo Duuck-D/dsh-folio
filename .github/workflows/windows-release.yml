@@ -13,7 +13,7 @@ on:
         required: true
         type: string
       sync:
-        description: Update the Release and, for the latest stable release, README (run on main)
+        description: Update the matching Release notes only (run on main)
         type: boolean
         default: false
       source_run:
@@ -196,12 +196,11 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /.github/scripts/check-source.mjs
             /.github/scripts/windows-report.mjs
             /.github/scripts/windows-report.test.mjs
       - name: Test rendering and update rules
         run: node --test .github/scripts/windows-report.test.mjs
-      - name: Update the matching Release and latest stable README
+      - name: Update the matching Release notes
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ github.event.release.id }}

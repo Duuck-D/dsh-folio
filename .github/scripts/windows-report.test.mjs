@@ -75,12 +75,10 @@ function fixture() {
         created_at: '2026-12-25T18:16:51Z',
       })),
     },
-    latest: { id: 42, tag_name: options.tag },
-    readme: '# 画页\n\n' + start + '\n旧结果\n' + end + '\n\n### 更新\n',
-    sha: '1'.repeat(40),
     writes: [],
   }
   s.api = async (path, method = 'GET', data) => {
+    assert.doesNotMatch(path, /^\/(?:contents|commits|git)\//)
     if (method !== 'GET') s.writes.push(method + ' ' + path)
     switch (method + ' ' + path) {
       case 'GET /actions/runs/120':
@@ -91,31 +89,10 @@ function fixture() {
         return { total_count: s.jobs.length, jobs: s.jobs.slice(100) }
       case 'GET /releases/tags/v1.0.0':
         return { ...s.release }
-      case 'GET /releases/latest':
-        return s.latest
-      case 'GET /contents/README.md?ref=main':
-      case 'GET /contents/README.md?ref=' + 'a'.repeat(40):
-        return {
-          type: 'file',
-          encoding: 'base64',
-          path: 'README.md',
-          sha: s.sha,
-          content: Buffer.from(s.readme).toString('base64'),
-        }
       case 'PATCH /releases/42':
         assert.deepEqual(Object.keys(data), ['body'])
         s.release.body = data.body
         return { ...s.release }
-      case 'PUT /contents/README.md':
-        assert.equal(data.branch, 'main')
-        assert.equal(data.sha, s.sha)
-        if (s.conflict) {
-          s.conflict()
-          s.conflict = null
-          throw Object.assign(Error('Concurrent edit'), { status: 409 })
-        }
-        s.readme = Buffer.from(data.content, 'base64').toString('utf8')
-        return { commit: { sha: 'a'.repeat(40) } }
       default:
         assert.fail('Unexpected request ' + method + ' ' + path)
     }
@@ -123,30 +100,29 @@ function fixture() {
   return s
 }
 
-test('latest release and README use the same original Actions links, preserve other text and are idempotent', async () => {
+test('backfill and automatic reporting update only the matching Release notes, preserving all other text', async () => {
   const s = fixture()
   const before = s.release.body
-  await publish(s.api, backfill)
-  await publish(s.api, options)
-  assert.deepEqual(s.writes, ['PATCH /releases/42', 'PUT /contents/README.md'])
+  const summary = await publish(s.api, backfill)
+  assert.equal(await publish(s.api, options), summary)
+  assert.doesNotMatch(summary, /README/)
+  assert.deepEqual(s.writes, ['PATCH /releases/42'])
   assert.ok(s.release.body.startsWith(before))
   assert.doesNotMatch(s.release.body, /(?<!\r)\n/)
-  assert.ok(s.readme.startsWith('# 画页\n\n' + start + '\n\n### Windows 正式包验收'))
-  assert.ok(s.readme.endsWith(end + '\n\n### 更新\n'))
-  for (const text of [s.readme, s.release.body]) {
-    assert.equal(text.split(start).length, 2)
-    assert.equal(text.split(end).length, 2)
-    assert.match(text, /v1\.0\.0.*AMD64 通过，ARM64 通过/)
-    assert.match(text, /2026-12-26，UTC/)
-    assert.ok(text.includes('(' + url + ')'))
-    assert.ok(text.includes('[AMD64 日志](' + url + '/job/500)'))
-    assert.ok(text.includes('[ARM64 日志](' + url + '/job/501)'))
-    assert.match(text, /SHA-256.*离线安装.*插件详情.*对话回归（11 项）.*AuraBot/)
-    assert.ok(text.includes('`' + 'f'.repeat(64) + '`'))
-    assert.ok(text.includes('/releases/download/v1.0.0/dsh-folio-1.0.0.tgz)'))
-    assert.ok(text.includes('/releases/download/v1.0.0/SHA256SUMS.txt)'))
-    assert.doesNotMatch(text, /旧结果|runs\/201/)
-  }
+  assert.ok(s.release.body.includes(start + '\r\n\r\n## Windows 正式包验收'))
+  const text = s.release.body
+  assert.equal(text.split(start).length, 2)
+  assert.equal(text.split(end).length, 2)
+  assert.match(text, /v1\.0\.0.*AMD64 通过，ARM64 通过/)
+  assert.match(text, /2026-12-26，UTC/)
+  assert.ok(text.includes('(' + url + ')'))
+  assert.ok(text.includes('[AMD64 日志](' + url + '/job/500)'))
+  assert.ok(text.includes('[ARM64 日志](' + url + '/job/501)'))
+  assert.match(text, /SHA-256.*离线安装.*插件详情.*对话回归（11 项）.*AuraBot/)
+  assert.ok(text.includes('`' + 'f'.repeat(64) + '`'))
+  assert.ok(text.includes('/releases/download/v1.0.0/dsh-folio-1.0.0.tgz)'))
+  assert.ok(text.includes('/releases/download/v1.0.0/SHA256SUMS.txt)'))
+  assert.doesNotMatch(text, /旧结果|runs\/201/)
 })
 
 test('failure, skipped steps and partial reruns use the latest attempt of each architecture', async () => {
@@ -157,17 +133,16 @@ test('failure, skipped steps and partial reruns use the latest attempt of each a
   arm.steps[5].conclusion = 'skipped'
   arm.steps[6].conclusion = 'skipped'
   await publish(s.api, { ...options, verifyResult: 'failure' })
-  assert.match(s.readme, /AMD64 通过，ARM64 失败/)
-  assert.match(s.readme, /Windows 11 \| 通过 \| 通过 \| 失败 \| 未运行 \| 未运行 \| 通过/)
+  assert.match(s.release.body, /AMD64 通过，ARM64 失败/)
+  assert.match(s.release.body, /Windows 11 \| 通过 \| 通过 \| 失败 \| 未运行 \| 未运行 \| 通过/)
   s.jobs.unshift(...Array(98).fill({ name: 'Report' }))
   s.jobs.push(job('ARM64', 502, 2))
   await publish(s.api, options)
-  for (const text of [s.readme, s.release.body]) {
-    assert.match(text, /AMD64 通过，ARM64 通过/)
-    assert.match(text, /job\/500/)
-    assert.match(text, /job\/502/)
-    assert.doesNotMatch(text, /job\/501|失败/)
-  }
+  const text = s.release.body
+  assert.match(text, /AMD64 通过，ARM64 通过/)
+  assert.match(text, /job\/500/)
+  assert.match(text, /job\/502/)
+  assert.doesNotMatch(text, /job\/501|失败/)
 })
 
 test('missing steps never imply success, and arbitrary step data is not published', async () => {
@@ -175,15 +150,15 @@ test('missing steps never imply success, and arbitrary step data is not publishe
   s.jobs[1].steps.pop()
   s.jobs[1].steps[0].conclusion = 'unknown\n## injected'
   await publish(s.api, options)
-  assert.match(s.readme, /AMD64 通过，ARM64 未确认/)
-  assert.doesNotMatch(s.readme, /injected/)
+  assert.match(s.release.body, /AMD64 通过，ARM64 未确认/)
+  assert.doesNotMatch(s.release.body, /injected/)
 })
 
 test('wait for delayed API results and reject an incomplete or inconsistent matrix', async () => {
   const s = fixture()
   const arm = s.jobs.pop()
   await publish(s.api, options, async () => s.jobs.push(arm))
-  assert.match(s.readme, /ARM64 通过/)
+  assert.match(s.release.body, /ARM64 通过/)
   for (const change of [
     { name: 'Windows AMD64 · released ZIP' },
     { status: 'queued' },
@@ -197,27 +172,6 @@ test('wait for delayed API results and reject an incomplete or inconsistent matr
       /inconsistent/,
     )
     assert.deepEqual(incomplete.writes, [])
-  }
-})
-
-test('only GitHub Latest may update README, even after a concurrent edit', async () => {
-  for (const changes of [{ id: 43 }, { tag_name: 'v1.0.1' }, { prerelease: true }, { draft: true }]) {
-    const s = fixture()
-    Object.assign(s.latest, changes)
-    await publish(s.api, options)
-    assert.deepEqual(s.writes, ['PATCH /releases/42'])
-    assert.match(s.readme, /旧结果/)
-  }
-  for (const latest of [42, 43]) {
-    const s = fixture()
-    s.conflict = () => {
-      s.readme = '并发编辑\n' + s.readme
-      s.sha = '2'.repeat(40)
-      s.latest.id = latest
-    }
-    await publish(s.api, options)
-    assert.match(s.readme, /^并发编辑/)
-    assert.equal(s.readme.includes('旧结果'), latest !== 42)
   }
 })
 
@@ -240,9 +194,9 @@ test('reject drafts, prereleases, changed releases, invalid tags and damaged sec
   for (const tag of ['v1.0.01', '../unsafe', 'v1.0.0-rc.1', 'v1x0x0', 'v1.0.0\n## injected']) {
     await assert.rejects(publish(fixture().api, { ...options, tag }), /Invalid tag/)
   }
-  const { readme } = fixture()
-  for (const text of ['', readme + readme, start, end, end + start]) {
-    assert.throws(() => updateSection(text, 'data', true), /markers/)
+  const section = updateSection('', 'data')
+  for (const text of [section + section, start, end, end + start]) {
+    assert.throws(() => updateSection(text, 'data'), /markers/)
   }
 })
 
@@ -266,7 +220,7 @@ test('backfill is restricted to completed acceptance runs for this tag on a trus
   const s = fixture()
   Object.assign(s.run, { event: 'release', head_branch: options.tag })
   await publish(s.api, backfill)
-  assert.ok(s.readme.includes('(' + url + ')'))
+  assert.ok(s.release.body.includes('(' + url + ')'))
 })
 
 test('a replaced TGZ or checksum file cannot inherit a successful result', async () => {
@@ -331,26 +285,16 @@ test('failed downloads never present a checksum as verified', async () => {
     for (const step of job.steps.slice(2)) step.conclusion = 'skipped'
   }
   await publish(s.api, { ...options, verifyResult: 'failure' })
-  assert.match(s.readme, /AMD64 失败，ARM64 失败/)
-  assert.doesNotMatch(s.readme, /安装包 SHA-256 为/)
+  assert.match(s.release.body, /AMD64 失败，ARM64 失败/)
+  assert.doesNotMatch(s.release.body, /安装包 SHA-256 为/)
 })
 
-test('README writes require separate markers, safe content and a verified commit', async () => {
-  for (const value of [
-    'prefix' + start + '\n' + end,
-    start + '\n' + end + 'suffix',
-    start + '\n' + end + '\n' + ['ghp', 'B'.repeat(36)].join('_'),
-  ]) {
-    const s = fixture()
-    s.readme = value
-    await assert.rejects(publish(s.api, options), /markers|credential/)
-    assert.ok(!s.writes.includes('PUT /contents/README.md'))
-  }
+test('only a verified Release patch is accepted', async () => {
   const s = fixture()
-  const differentCommit = async (path, ...args) => {
-    const response = await s.api(path, ...args)
-    if (path.endsWith('a'.repeat(40))) response.content = Buffer.from('changed').toString('base64')
-    return response
+  const changed = async (path, method, data) => {
+    const result = await s.api(path, method, data)
+    return method === 'PATCH' ? { ...result, body: 'different' } : result
   }
-  await assert.rejects(publish(differentCommit, options), /committed README/)
+  await assert.rejects(publish(changed, options), /updated Release notes/)
+  assert.deepEqual(s.writes, ['PATCH /releases/42'])
 })

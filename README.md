@@ -23,13 +23,13 @@
 画页 `1.0.1` 适配 **DSH Web `0.4.0-rc.1` 和 `0.4.0-rc.2`**。请在运行 DSH 的电脑上检查环境和安装插件。手机或其他电脑可通过浏览器访问同一实例。
 
 - 用 `dsh --version` 和 `node --version` 核对版本。Node.js 支持 24.x（从 24.22.3 起）和 26.13.1 及以上版本，不含 25.x。
-- 所有安装方式都需要 pnpm。离线前请在运行 DSH 的环境中确认 `pnpm --version` 可用。从 GitHub 安装还需要 Git 和网络。
+- 从 GitHub 安装需要 Git、pnpm 和网络。请确认 `git --version` 和 `pnpm --version` 可用。
 
 以下命令用于 Windows、macOS 和 Linux 上的 `web` 配置。**只安装你信任的来源。**
 
 ### 从 GitHub 安装
 
-默认分支已包含构建产物，可直接安装。无法连接 GitHub 时，请用[本地目录安装](#从本地目录安装)。
+默认分支已包含构建产物，可直接安装。
 
 **在插件页安装** 打开 **插件 → 添加插件**，把下面的地址粘贴到「包名或地址」，核对来源后点 **安装**。安装完成后可点 **立即启用**。
 
@@ -43,67 +43,15 @@ github:Duuck-D/dsh-folio
 dsh plugin --profile web add github:Duuck-D/dsh-folio
 ```
 
-未指定版本时，DSH 会从默认分支安装，可能包含尚未发布的改动。安装后不会自动更新到最新正式版。若想安装指定的稳定版，可在安装地址末尾加上版本标签。以 v1.0.0 为例，在插件页填入 `github:Duuck-D/dsh-folio#v1.0.0`，或执行以下命令。
+未指定版本时，DSH 会从默认分支安装，可能包含尚未发布的改动。安装后不会自动更新到最新正式版。若想安装指定的稳定版，可在安装地址末尾加上版本标签。以 v1.0.1 为例，在插件页填入 `github:Duuck-D/dsh-folio#v1.0.1`，或执行以下命令。
 
 ```sh
-dsh plugin --profile web add "github:Duuck-D/dsh-folio#v1.0.0"
+dsh plugin --profile web add "github:Duuck-D/dsh-folio#v1.0.1"
 ```
 
 **更新** 通过未指定标签的 GitHub 地址安装后，想跟进默认分支，可运行 `dsh plugin --profile web update dsh-folio`。重复执行 `add` 可能保留已锁定的版本。若安装时指定了标签，请在上面的 `add` 命令中换成目标版本的标签后再执行。
 
-### 从本地目录安装
-
-进入含 `package.json` 和 `lib/client.js` 的画页目录，按系统选择一条命令。若只有未构建的源码，请先按[开发说明](CONTRIBUTING.md#从源码构建)构建。安装后请保留这个目录，DSH 会通过链接加载插件。
-
-**macOS / Linux**
-
-```sh
-dsh plugin --profile web add "link:$PWD" --offline
-```
-
-**Windows PowerShell**
-
-```powershell
-dsh.cmd plugin --profile web add "link:$((Get-Location).Path)" --offline
-```
-
-<details>
-<summary>使用通用 TGZ 安装包（含离线安装）</summary>
-
-**Windows（AMD64 和 ARM64）、macOS 和 Linux 共用同一个安装包。** 从 [GitHub Releases](https://github.com/Duuck-D/dsh-folio/releases) 下载安装包和校验清单。以 v1.0.0 为例，将 `dsh-folio-1.0.0.tgz` 和 `SHA256SUMS.txt` 放在同一目录。
-
-**先校验** `SHA256SUMS.txt` 只有一行，记录安装包的 SHA-256 和文件名。在下载目录按系统执行下列命令，校验不通过请勿安装。
-
-| 系统 | 校验方法 |
-| --- | --- |
-| Windows PowerShell | 执行 `(Get-FileHash .\dsh-folio-1.0.0.tgz -Algorithm SHA256).Hash`，与清单中的摘要比对，忽略大小写 |
-| macOS | `shasum -a 256 -c SHA256SUMS.txt` |
-| Linux | `sha256sum -c SHA256SUMS.txt` |
-
-**直接安装** 在下载目录执行 `dsh plugin --profile web add ./dsh-folio-1.0.0.tgz`。Windows PowerShell 可将 `dsh` 换成 `dsh.cmd`。pnpm 可能联网解析依赖。
-
-**离线安装** 把校验过的 TGZ 放到一个空目录，在该目录执行 `tar -xzf dsh-folio-1.0.0.tgz`。进入解压出的 `package/` 目录，按上面的[本地目录安装说明](#从本地目录安装)执行对应系统的命令。安装后请勿移动或删除 `package/` 目录。
-
-</details>
-
-**安装或更新后** 在 DSH Web 的「插件」页确认 **Folio · 画页** 已启用，刷新页面，在对话输入框旁找画页图标。若没有图标或仍显示旧版本，先确认装在当前实例的 `web` 配置中。用目录安装的还要检查链接目标是否仍在原位。保存手头的工作后，按平时的启动方式重启 DSH Web，再刷新浏览器。
-
-<!-- windows-release:start -->
-
-### Windows 正式包验收
-
-**v1.0.1**　AMD64 通过，ARM64 通过。[GitHub Actions 验收记录](https://github.com/Duuck-D/dsh-folio/actions/runs/53023094994)（2026-12-31，UTC）
-
-| 架构 | 系统 | 原生环境 | SHA-256 | 离线安装与加载 | 插件详情 | 对话回归（11 项） | AuraBot 隔离 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| [AMD64 日志](https://github.com/Duuck-D/dsh-folio/actions/runs/53023094994/job/164180858326) | Windows Server 2025 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
-| [ARM64 日志](https://github.com/Duuck-D/dsh-folio/actions/runs/53023094994/job/164180858733) | Windows 11 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
-
-跨平台安装包 [`dsh-folio-1.0.1.tgz`](https://github.com/Duuck-D/dsh-folio/releases/download/v1.0.1/dsh-folio-1.0.1.tgz) 和 [`SHA256SUMS.txt`](https://github.com/Duuck-D/dsh-folio/releases/download/v1.0.1/SHA256SUMS.txt)。安装包 SHA-256 为 `5fa35f2a96afead08ba2b9deba423c15a51b27d7f1070ad8b6392869369c3bd8`。
-
-两个架构分别从含中文和空格的路径离线安装画页，核对 DSH 加载的版本和 Web 插件详情。AuraBot 隔离测试使用模拟预设，不连接 QQ。
-
-<!-- windows-release:end -->
+**安装或更新后** 在 DSH Web 的「插件」页确认 **Folio · 画页** 已启用，刷新页面，在对话输入框旁找画页图标。若没有图标或仍显示旧版本，先确认装在当前实例的 `web` 配置中。保存手头的工作后，按平时的启动方式重启 DSH Web，再刷新浏览器。
 
 ## 试一张卡
 

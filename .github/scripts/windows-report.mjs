@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { checkEntry } from './check-source.mjs'
 
 const start = '<!-- windows-release:start -->'
 const end = '<!-- windows-release:end -->'
@@ -87,13 +86,13 @@ function render({ repo, tag }, run, jobs, digest) {
   ].join('\n')
 }
 
-export function updateSection(text, report, readme = false) {
+export function updateSection(text, report) {
   const nl = text.includes('\r\n') ? '\r\n' : '\n'
-  const heading = (readme ? '###' : '##') + ' Windows 正式包验收'
+  const heading = '## Windows 正式包验收'
   const block = [start, '', heading, '', report, '', end].join('\n').replaceAll('\n', nl)
   const left = text.indexOf(start)
   const right = text.indexOf(end)
-  if (!readme && left === -1 && right === -1) {
+  if (left === -1 && right === -1) {
     const gap = !text || text.endsWith(nl + nl) ? '' : text.endsWith(nl) ? nl : nl + nl
     return text + gap + block + nl
   }
@@ -180,69 +179,8 @@ function checkAssets(release, jobs) {
   return digest
 }
 
-function readmeText(file) {
-  if (
-    file.type !== 'file' ||
-    file.encoding !== 'base64' ||
-    file.path !== 'README.md' ||
-    typeof file.content !== 'string' ||
-    !/^[a-f0-9]{40}$/.test(file.sha)
-  ) {
-    throw Error('Invalid README response')
-  }
-  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(file.content, 'base64'))
-}
-
-// The built-in workflow token does not start push CI. Validate the complete
-// proposed README here, then read the exact commit back after the write.
-function checkedReadme(text, report) {
-  const next = updateSection(text, report, true)
-  for (const marker of [start, end]) {
-    if (!text.split(/\r?\n/).includes(marker)) throw Error('Windows report markers must be on separate lines')
-  }
-  if (
-    !next.startsWith(text.slice(0, text.indexOf(start))) ||
-    !next.endsWith(text.slice(text.indexOf(end))) ||
-    updateSection(next, report, true) !== next
-  )
-    throw Error('Unexpected README edit')
-  checkEntry('README.md', Buffer.from(next))
-  return next
-}
-
-async function updateReadme(api, branch, release, report) {
-  const path = '/contents/README.md'
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const file = await api(path + '?ref=' + encodeURIComponent(branch))
-    // Recheck Latest after each file read, including retries after concurrent edits.
-    const latest = await api('/releases/latest')
-    if (latest.id !== release.id || latest.tag_name !== release.tag_name || latest.draft || latest.prerelease) {
-      return 'Kept README unchanged (not the latest stable release).'
-    }
-    const text = readmeText(file)
-    const next = checkedReadme(text, report)
-    if (text === next) return 'README already up to date.'
-    let saved
-    try {
-      saved = await api(path, 'PUT', {
-        branch,
-        sha: file.sha,
-        message: `更新 ${release.tag_name} 的 Windows 正式包验收结果`,
-        content: Buffer.from(next).toString('base64'),
-      })
-    } catch (error) {
-      if (error.status !== 409 || attempt === 3) throw error
-      continue
-    }
-    const sha = saved.commit?.sha
-    if (!/^[a-f0-9]{40}$/.test(sha) || readmeText(await api(path + '?ref=' + sha)) !== next)
-      throw Error('Could not verify the committed README')
-    return 'Updated and verified README on ' + branch + ' at ' + sha + '.'
-  }
-}
-
 export async function publish(api, options, pause = wait) {
-  const { tag, releaseId, branch, sourceRun, verifyResult } = options
+  const { tag, releaseId, sourceRun, verifyResult } = options
   const run = sourceRun || options.run
   if (!/^v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(tag) || !/^[1-9]\d*$/.test(run))
     throw Error('Invalid tag or run ID')
@@ -250,6 +188,8 @@ export async function publish(api, options, pause = wait) {
   const jobs = await completedJobs(api, run, source ? undefined : verifyResult, pause)
   const release = await api('/releases/tags/' + tag)
   if (
+    !Number.isSafeInteger(release.id) ||
+    release.id <= 0 ||
     release.draft ||
     release.prerelease ||
     !release.published_at ||
@@ -265,8 +205,7 @@ export async function publish(api, options, pause = wait) {
     const saved = await api('/releases/' + release.id, 'PATCH', { body })
     if (saved.body !== body) throw Error('Could not verify the updated Release notes')
   }
-  const result = await updateReadme(api, branch, release, report)
-  return report + '\n\n' + result + '\n'
+  return report + '\n'
 }
 
 async function github(path, method = 'GET', data) {
@@ -280,7 +219,7 @@ async function github(path, method = 'GET', data) {
     body: JSON.stringify(data),
   })
   if (!response.ok) {
-    throw Object.assign(Error(`${method} ${path} returned ${response.status}`), { status: response.status })
+    throw Error(`${method} ${path} returned ${response.status}`)
   }
   return response.json()
 }
