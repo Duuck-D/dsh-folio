@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "title": "Folio · 画页",
+  "plugins": [
+    {
+      "name": "dsh-folio",
+      "title": "Folio · 画页",
+      "description": "在 DSH Web 对话中查看 HTML 卡片和图表，编辑、收藏并导出作品。",
+      "author": "Duuck-D",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgZmlsbD0ibm9uZSI+CiAgPHRpdGxlPkZvbGlvIMK3IOeUu+mhtTwvdGl0bGU+CiAgPHJlY3QgeD0iMyIgeT0iNCIgd2lkdGg9IjI0IiBoZWlnaHQ9IjI2IiByeD0iNSIgZmlsbD0iIzMyNDI5YiIgLz4KICA8cGF0aCBkPSJNOCAyM0gyNlYyOEg4YTIuNSAyLjUgMCAwIDEgMC01WiIgZmlsbD0iI2U3ZWVmZiIgLz4KICA8cGF0aCBkPSJNNiAyNS41SDI1IiBzdHJva2U9IiNhNWI4ZjEiIC8+CiAgPHBhdGggZD0iTTMgN2E1IDUgMCAwIDEgNS01aDE3YTMgMyAwIDAgMSAzIDN2MTdIOGE1IDUgMCAwIDAtNSA1WiIgZmlsbD0iIzUyNmRlYiIgLz4KICA8Y2lyY2xlIGN4PSIyMCIgY3k9IjguNSIgcj0iMy4yIiBmaWxsPSIjZmZkYjc1IiAvPgogIDxwYXRoIGQ9Im04IDE3IDUtNiA2IDYgNC0zIDUgNHY0SDhaIiBmaWxsPSIjYTdlZGVjIiAvPgogIDxwYXRoIGQ9Ik04IDE4cTYtMyAxMiAwbDgtM3Y3SDhaIiBmaWxsPSIjMzJjMGFiIiAvPgogIDxwYXRoIGQ9Ik04IDJ2MjBhNSA1IDAgMCAwLTUgNVY3YTUgNSAwIDAgMSA1LTUiIGZpbGw9IiMzOTRlYjciIC8+CiAgPHBhdGggZD0iTTE3IDIxaDV2MTBsLTIuNS0yLTIuNSAyWiIgZmlsbD0iI2ZmODc2YSIgLz4KPC9zdmc+Cg==",
+      "homepage": "https://github.com/Duuck-D/dsh-folio#readme",
+      "repository": {
+        "url": "https://github.com/Duuck-D/dsh-folio"
+      },
+      "versions": [
+        {
+          "version": "1.0.1",
+          "publishTimestamp": 1798744279,
+          "engines": {
+            "dsh": "0.4.0-rc.1 || 0.4.0-rc.2"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Duuck-D/dsh-folio",
+            "commit": "f49295c2d84d532cfe5cb96deb3c6eeaa54efbef"
+          }
+        },
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798737788,
+          "engines": {
+            "dsh": "0.4.0-rc.1 || 0.4.0-rc.2"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Duuck-D/dsh-folio",
+            "commit": "bcae875ec5d626d0d7ee5009d9a1823eb17a1fa3"
+          }
+        }
+      ]
+    }
+  ]
+}
