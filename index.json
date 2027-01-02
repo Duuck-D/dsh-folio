@@ -14,6 +14,18 @@
       },
       "versions": [
         {
+          "version": "1.1.0",
+          "publishTimestamp": 1798903949,
+          "engines": {
+            "dsh": "0.4.0-rc.1 || 0.4.0-rc.2"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Duuck-D/dsh-folio",
+            "commit": "aad6a3f993c8681bd8a062f76133973dc70182da"
+          }
+        },
+        {
           "version": "1.0.1",
           "publishTimestamp": 1798744279,
           "engines": {
