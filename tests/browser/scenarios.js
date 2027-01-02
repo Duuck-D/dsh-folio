@@ -1040,6 +1040,86 @@ async function tools() {
   },{width:img.width,height:img.height,pixel:img.read(60,160),full,back,raw,copied,focusIn,returned,local,calls})
 }
 
+async function sandboxSnapshots(sample,files) {
+  const {frameDocument,save}=await import('/dsh-folio/vendor/folio-export.js')
+  const host=document.createElement('div')
+  const frame=document.createElement('iframe')
+  const controller=new AbortController()
+  const before=files.length
+  let inputs=0,hidden=0,decodes=0,phase=''
+  const observe=event=>{
+    if(event.source!==frame.contentWindow)return
+    if(event.data?.vcp==='input')inputs++
+    if(event.data?.phase)phase=event.data.phase
+    if(event.data==='hidden'){
+      hidden++
+      if(hidden===1)frame.contentWindow.postMessage('show','*')
+      if(hidden===3){
+        host.remove()
+        controller.abort()
+      }
+    }
+    if(event.data==='decode')decodes++
+  }
+  window.addEventListener('message',observe)
+  frame.sandbox='allow-scripts'
+  // Signal that the bridge actually received the request with no viewport.
+  // The first capture succeeds on retry. The next fails both attempts.
+  frame.srcdoc=frameDocument(sample+`<script>
+    function layout(phase){
+      document.body.style.display=phase==='hide'?'none':'flow-root'
+      document.body.style.width=phase==='wide'?'26000px':'auto'
+      const width=document.body.offsetWidth
+      if(phase==='hide'?width===0:phase==='wide'?width===26000:width>0)
+        parent.postMessage({phase},'*')
+    }
+    addEventListener('message',event=>{
+      if(event.source!==parent)return
+      if(typeof event.data==='string')layout(event.data)
+      if(event.data?.vcp==='snapshot'&&!document.body.offsetWidth)parent.postMessage('hidden','*')
+    })
+    layout('hide')
+    let attempts=0
+    const decode=HTMLImageElement.prototype.decode
+    HTMLImageElement.prototype.decode=function(){
+      parent.postMessage('decode','*')
+      if(++attempts===2)return decode.call(this)
+      return Promise.reject(new DOMException('private diagnostic','EncodingError'))
+    }
+  </script>`, '')
+  host.append(frame)
+  document.body.append(host)
+  const shot=()=>save(host,'png','测试',controller.signal).then(()=>'',error=>error.message)
+  const layout=async next=>{
+    frame.contentWindow.postMessage(next,'*')
+    await until(()=>phase===next)
+  }
+  try {
+    await until(()=>inputs===1&&phase==='hide')
+    const result=await shot()
+    if(result)throw Error(result)
+    const image=await pixels(files[before].blob)
+    const failed=await shot()
+    await until(()=>decodes>=4)
+    await layout('wide')
+    const oversized=await shot()
+    await layout('hide')
+    const unavailable=await shot()
+    const closed=await shot()
+    return {
+      '沙箱无尺寸后恢复，单次重试保留原像素，脚本输入仅一次':image.read(30,30)==='175,48,203,255'&&inputs===1,
+      '连续解码失败只重试一次，不转发文档异常':failed==='交互卡片绘制失败，请重试'&&decodes===4,
+      '尺寸超限不进入解码重试':oversized==='交互卡片截图失败，请下载 HTML'&&decodes===4,
+      '持续无尺寸停止等待并提示重试':unavailable==='交互卡片尚未显示，请重试',
+      '截图中关闭停止任务且失败均无下载':closed==='交互卡片已关闭'&&files.length===before+1,
+    }
+  } finally {
+    controller.abort()
+    host.remove()
+    window.removeEventListener('message',observe)
+  }
+}
+
 async function scriptExport() {
   scriptHost()
   await __boot()
@@ -1072,7 +1152,9 @@ async function scriptExport() {
   const reloaded=mount.querySelector('iframe').sandbox.value==='allow-scripts'
   sw('可信模式').click()
   await until(()=>!mount.querySelector('iframe'))
+  const snapshots=await sandboxSnapshots(sample,files)
   return verdict({
+    ...snapshots,
     '源码切换不重置交互卡':retained,
     '交互导出附带画页代码许可及适用范围':hasCodeNotice(doc),
     '交互卡片文件保持独立沙箱':sandbox==='allow-scripts'&&!doc.querySelector('script'),

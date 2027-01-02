@@ -7,8 +7,10 @@ function bridge(capture: typeof capturePng) {
     const port = event.ports[0]
     try {
       port.postMessage(await capture(document.body, ''))
-    } catch {
-      port.postMessage({ error: true })
+    } catch (error) {
+      // Keep all sandbox messages, exception text and stack traces private.
+      const code = error instanceof Error ? error.cause : undefined
+      port.postMessage({ error: code === 'layout' || code === 'raster' ? code : 'capture' })
     } finally {
       port.close()
     }

@@ -4,12 +4,24 @@ import type { Capture } from '../core/ports.ts'
 export async function capturePng(root: HTMLElement, fontCss: string, tall = false): Promise<Capture> {
   if (!root || !root.isConnected) throw Error('卡片尚未就绪')
   const doc = document
+  // Returning from source view unhides the parent before the opaque
+  // document necessarily has a viewport. Check its own layout, even when
+  // requestAnimationFrame is paused in a background window.
+  const sandbox = !tall && root === doc.body
+  if (sandbox) {
+    const deadline = performance.now() + 800
+    while (!(root.offsetWidth || root.scrollWidth) || !(root.offsetHeight || root.scrollHeight)) {
+      if (!root.isConnected || performance.now() >= deadline)
+        throw Error('交互卡片尚未显示', { cause: 'layout' })
+      await new Promise(resolve => setTimeout(resolve, 40))
+    }
+  }
   const source = [root, ...root.querySelectorAll<HTMLElement>('*')]
   if (source.length > 12000) throw Error('内容过长，请下载 HTML')
   if (doc.fonts) await Promise.race([doc.fonts.ready, new Promise(resolve => setTimeout(resolve, 1500))])
   const width = Math.max(root.scrollWidth, root.offsetWidth)
   const height = Math.max(root.scrollHeight, root.offsetHeight)
-  if (width < 1 || height < 1) throw Error('请切换到渲染视图后再导出')
+  if (width < 1 || height < 1) throw Error('请切换到渲染视图后再导出', { cause: 'layout' })
   const scale = Math.min(
     2,
     8192 / width,
@@ -194,12 +206,31 @@ export async function capturePng(root: HTMLElement, fontCss: string, tall = fals
     try {
       canvas.width = img.naturalWidth
       canvas.height = img.naturalHeight
-      canvas.getContext('2d')!.drawImage(img, 0, 0)
+      const context = canvas.getContext('2d')
+      if (!context) throw new DOMException('浏览器无法生成图片', 'InvalidStateError')
+      context.drawImage(img, 0, 0)
       const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
-      if (!blob) throw Error('浏览器无法生成图片')
+      if (!blob) throw new DOMException('浏览器无法生成图片', 'EncodingError')
       return { blob, skipped }
     } finally {
       canvas.width = canvas.height = 0
+    }
+  }
+  if (sandbox) {
+    // Retry only the already serialized pixels, never the card's scripts,
+    // input messages or a permanent size/security failure.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await raster(scale)
+      } catch (error) {
+        if (
+          attempt ||
+          !(error instanceof DOMException) ||
+          !['EncodingError', 'InvalidStateError', 'AbortError'].includes(error.name)
+        )
+          throw Error('交互卡片绘制失败', { cause: 'raster' })
+        await new Promise(resolve => setTimeout(resolve, 60))
+      }
     }
   }
   if (tall && height * scale > 8192) {
@@ -212,31 +243,33 @@ export async function capturePng(root: HTMLElement, fontCss: string, tall = fals
   return raster(scale)
 }
 
-export async function framePng(frame: HTMLIFrameElement): Promise<Capture> {
+export async function framePng(frame: HTMLIFrameElement, signal: AbortSignal): Promise<Capture> {
   const peer = frame.contentWindow
-  if (!peer || !frame.isConnected) throw Error('交互卡片已关闭')
+  if (!peer || !frame.isConnected || signal.aborted) throw Error('交互卡片已关闭')
   const channel = new MessageChannel()
   const port = channel.port1
+  let timer = 0
+  let closed: () => void
   try {
     return await new Promise<Capture>((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(new Error('交互卡片导出超时，请重试')), 12000)
+      closed = () => reject(new Error('交互卡片已关闭'))
+      signal.addEventListener('abort', closed, { once: true })
+      timer = window.setTimeout(() => reject(new Error('交互卡片导出超时，请重试')), 12000)
       port.onmessage = function (event) {
-        window.clearTimeout(timer)
-        const { blob, skipped } = event.data || {}
-        if (
-          !frame.isConnected ||
-          frame.contentWindow !== peer ||
-          !(blob instanceof Blob) ||
-          blob.type !== 'image/png' ||
-          !blob.size ||
-          blob.size > 64000000
-        ) {
+        const { blob, skipped, error } = event.data || {}
+        if (!frame.isConnected || frame.contentWindow !== peer) return closed()
+        if (error === 'layout') return reject(new Error('交互卡片尚未显示，请重试'))
+        if (error === 'raster') return reject(new Error('交互卡片绘制失败，请重试'))
+        if (error === 'capture') return reject(new Error('交互卡片截图失败，请下载 HTML'))
+        if (!(blob instanceof Blob) || blob.type !== 'image/png' || !blob.size || blob.size > 64000000)
           reject(new Error('无法导出交互卡片，请下载 HTML'))
-        } else resolve({ blob, skipped: !!skipped })
+        else resolve({ blob, skipped: !!skipped })
       }
       peer.postMessage({ vcp: 'snapshot' }, '*', [channel.port2])
     })
   } finally {
+    window.clearTimeout(timer)
+    signal.removeEventListener('abort', closed!)
     port.close()
   }
 }

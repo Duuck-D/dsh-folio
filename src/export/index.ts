@@ -86,7 +86,7 @@ export async function save(
   let file: Blob
   if (frame) {
     if (kind === 'png') {
-      const output = await framePng(frame)
+      const output = await framePng(frame, signal)
       file = output.blob
       skipped = output.skipped
     } else {
