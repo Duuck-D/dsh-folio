@@ -1235,7 +1235,13 @@ async function fontKeys() {
   const expanded=()=>box.getAttribute('aria-expanded')==='true'
   enter(name,'待保存的配色')
   box.focus()
-  await until(expanded)
+  try {
+    await until(expanded)
+  } catch (error) {
+    throw Error(error.message + ' ' + JSON.stringify({
+      visible:document.visibilityState, focused:document.hasFocus(), inputActive:document.activeElement===box,
+    }))
+  }
   const checks={}
   checks['字体搜索框关联列表']=box.role==='combobox'&&document.getElementById(box.getAttribute('aria-controls'))?.role==='listbox'
   checks['输入法组字时不接管按键']=!key('Escape',true)&&!key('ArrowDown',true)&&expanded()
@@ -1673,8 +1679,22 @@ async function recycleTrends() {
   box.checked = true
   text.value = '记录进度'
   const height = idle.offsetHeight
-  __scrollTo(0)
-  await until(() => !folio('.t', control))
+  const focusState = () => ({
+    page: document.hasFocus(), visible: document.visibilityState, connected: summary.isConnected,
+    host: focused.contains(document.activeElement), target: summary.getRootNode().activeElement === summary,
+  })
+  const before = focusState()
+  // In an inactive window the focused shadow host remains the active element
+  // even though :focus-within no longer matches. Keep real DOM focus intact.
+  const matches = focused.matches
+  focused.matches = selector => selector !== ':focus-within' && matches.call(focused, selector)
+  try {
+    __scrollTo(0)
+    await until(() => !folio('.t', control))
+  } finally {
+    delete focused.matches
+  }
+  const away = focusState()
   const released = !idle.querySelector('[data-vcp-card]') && !first.isConnected
   const placeholder = idle.offsetHeight
   const recycled = !untouched.isConnected && !dormant.isConnected
@@ -1688,12 +1708,13 @@ async function recycleTrends() {
       folioAll('tbody tr', idle).length === 2 && cursor.ariaValueText === '周一 · 7 项',
     '未操作的折叠区和静态脚本预览离屏可回收且恢复默认状态': recycled &&
       folioAll('details', original).map(el=>el.open).join() === 'false,true' && !preview.querySelector('iframe'),
+    '失去窗口焦点样式时离屏仍保留焦点节点': before.host && before.target && away.host && away.target,
     '离屏保留键盘焦点': summary.isConnected && summary.matches(':focus'),
     '同卡任一表格已展开就保持挂载': opened.isConnected && opened.open,
     '用户收起的手写折叠区和默认展开的备用表格保持原状':
       note.isConnected && !note.open && data.isConnected && !data.open,
     '含趋势图的表单保留勾选和文字': box.isConnected && box.checked && text.isConnected && text.value === '记录进度',
-  }, {released, height, placeholder})
+  }, {released, height, placeholder, before, away, after:focusState()})
 }
 
 async function chartGaps() {

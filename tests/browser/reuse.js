@@ -58,7 +58,7 @@
     if (!res.ok) throw Error('缺少带绑定的邮局示例')
     return res.text()
   }
-  async function mount(text, initial = 'settled', preset = 'standard') {
+  async function mount(text, initial = 'settled', preset = 'standard', messageId = 'initial') {
     const identity = { libraryId: 'library-a', blocked: false, preset }
     const methods = []
     const listeners = new Map()
@@ -133,7 +133,7 @@
       )
     }
     __scrollTo(2900)
-    render(scope, snapshot(text, 'initial', initial))
+    render(scope, snapshot(text, messageId, initial))
     await until(() => source() && find('#dsh-folio-toggle'))
     return { render, draw, toolbar, identity, methods, switchLibrary, accountChanged, holdAccess }
   }

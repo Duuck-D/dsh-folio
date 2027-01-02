@@ -71,6 +71,10 @@ async function lane(index) {
             const mobile = key === 'READERMOBILE' || key === 'READERLANDSCAPE'
             if (mobile) await send('Emulation.setTouchEmulationEnabled', {enabled:true, maxTouchPoints:5})
             await send('Emulation.setDeviceMetricsOverride', { ...viewport, mobile })
+            // Full Chrome can leave one parallel window inactive. Only these
+            // two keyboard tests need a foreground page for focus events.
+            if (key === 'RECYCLE' || key === 'FONTKEYS')
+              await send('Emulation.setFocusEmulationEnabled', { enabled: true })
             await navigate(origin+'/h/index.html?scenario='+key)
             // Only the two scenarios needing a genuine click or a new window
             // require further input from the driver while the fixture is running.

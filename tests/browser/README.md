@@ -21,6 +21,8 @@ npm run test:all
 
 浏览器场景由 `tests/browser/run.mjs` 调度。可用逻辑核至少 8 个且内存上限达到 16 GiB 时，默认使用 4 个独立的 Chromium 进程。其余环境至少有 4 个可用逻辑核且内存上限达到 6 GiB 时使用 2 个进程，否则串行运行。每个场景使用独立页面和本地端口。可用环境变量 `FOLIO_BROWSER_JOBS` 指定 1 至 4 个进程，设为 `1` 可串行排查。实际场景数以本次运行的汇总为准。
 
+`RECYCLE` 和 `FONTKEYS` 的键盘操作需要前台焦点。运行器只在这两个场景的目标标签页启用 Chromium 焦点模拟，避免并行窗口争夺焦点。
+
 ## 工作室、备份和分享
 
 - `node tests/browser/run.mjs REPLYCONFIRM SESSIONPROFILE VAULTCLIENTS` 检查快捷回复须由用户确认、实例偏好和脚本授权重置、多个客户端读写同一份主机数据。

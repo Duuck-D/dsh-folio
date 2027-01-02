@@ -57,7 +57,10 @@ export function InView({
       else
         timer = window.setTimeout(() => {
           if (
+            // An inactive document can retain its focused shadow host even
+            // while the browser stops matching the CSS focus pseudo-classes.
             el.matches(':focus-within') ||
+            el.contains(el.ownerDocument.activeElement) ||
             el.querySelector(
               '.vcp-full,iframe,.vcp-source,.vcp-confirm,[data-folio-customized],[aria-busy=true]',
             )

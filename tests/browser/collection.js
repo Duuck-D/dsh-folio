@@ -399,7 +399,10 @@
     window.addEventListener('message', e => {
       if (e.data?.fixture === 'secret-script') events++
     })
-    const { identity, methods } = await mount(html)
+    // CSSOM may serialize background defaults as the CSS keyword "initial".
+    // Use a distinct message ID so we can check all stored text, including CSS.
+    const messageId = 'privacy-message-4b2978'
+    const { identity, methods } = await mount(html, 'settled', 'standard', messageId)
     await until(() => find('.vcp-run button'))
     find('.vcp-run button').click()
     await until(() => events === 1 && menu())
@@ -423,15 +426,18 @@
     const work = (await store.list())[0]
     const card = await store.read(work)
     const text = JSON.stringify([work, card])
-    const filtered =
-      !text.includes('secret-') &&
-      !text.includes(scope) &&
-      !text.includes('initial') &&
-      !work.origin &&
-      !work.parent &&
-      !work.series &&
-      card.source.includes('保留的正文') &&
-      card.source.includes('data-value="23"')
+    const filters = {
+      privateDataRemoved: !text.includes('secret-'),
+      sessionIdRemoved: !text.includes(scope),
+      messageIdRemoved: !text.includes(messageId),
+      originRemoved: !work.origin,
+      parentRemoved: !work.parent,
+      seriesRemoved: !work.series,
+      bodyPreserved: card.source.includes('保留的正文'),
+      chartValuePreserved: card.source.includes('data-value="23"'),
+    }
+    const filterFailures = Object.keys(filters).filter(key => !filters[key])
+    const filtered = filterFailures.length === 0
     const limited =
       !JSON.stringify([work, __vault.entries('works'), localStorage]).includes('保留的正文') &&
       !(await indexedDB.databases()).some(db => db.name.startsWith('dsh.dsh-folio.collection.')) &&
@@ -468,7 +474,7 @@
         再次浏览不继承单卡脚本授权也不发起外部请求: original && noNetwork,
         '授权失败的删除不生效，重试后清理副本': failed && removed,
       },
-      { title: work.title, inert, filtered, limited, noNetwork, original, events, failed, removed, methods },
+      { inert, filtered, filterFailures, limited, noNetwork, original, events, failed, removed, methods },
     )
   }
 
