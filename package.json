@@ -1,6 +1,6 @@
 {
   "name": "dsh-folio",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Folio · 画页，在 DSH Web 对话中查看 HTML 卡片和图表，编辑、收藏并导出作品。",
   "keywords": [
     "dsh-folio",
@@ -151,7 +151,7 @@
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.core.json && tsc -p src/host && tsc -p tsconfig.json",
     "verify": "npm run typecheck && node scripts/build.mjs --verify && node .github/scripts/check-source.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" scripts/*.mjs",
     "gallery": "node tests/browser/gallery.mjs",

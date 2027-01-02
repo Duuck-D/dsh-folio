@@ -629,7 +629,20 @@ const pausedReaderScenarios = {
   READERFRAME:readerFrame, READERMOBILE:readerMobile, READERLANDSCAPE:readerLandscape,
 }
 
+function scriptHost(audience = () => ({blocked:false,libraryId:'library-a'})) {
+  fakeCtx.connection={rpc:{call:async (_,method,payload)=>{
+    if(method==='get-state')return {value:{render:true,aesthetic:false}}
+    if(method==='set-state')return {value:payload}
+    if(method==='reuse-access')return {value:await audience(payload.sessionId)}
+    if(method==='vault-read')return {value:{entries:[],revision:0}}
+    throw Error('Unexpected method: '+method)
+  }}}
+}
+
 async function trust() {
+  const ordinary={blocked:false,libraryId:'library-a'}
+  let policy=()=>ordinary
+  scriptHost(id=>id==='test-chat'?policy():{blocked:true})
   localStorage.setItem('dsh.dsh-folio.trusted','1')
   await __boot()
   const card='<div id="vcp-root"><div style="height:240px">脚本示例</div><script>try{parent.__unsafe="changed"}catch(e){input("隔离生效")}</script></div>'
@@ -656,16 +669,55 @@ async function trust() {
   await __wait(80)
   const size=frame.offsetHeight===height
   const confirmation=mount.innerText.includes('确认发送')
+  mount.querySelector('.vcp-run button').click()
+  await until(()=>folio('#vcp-root'))
+  const paused=folio('#vcp-root')
+  document.activeElement?.blur()
+  __scrollTo(0)
+  await __wait(1150)
+  __scrollTo(2900)
+  await __wait(200)
+  const pausedOffscreen=paused.isConnected&&!mount.querySelector('iframe')&&mount.innerText.includes('仅运行此卡')
+  const rpc=fakeCtx.connection.rpc
+  delete fakeCtx.connection.rpc
+  renderMessage(card.replace('脚本示例','主机不可达'),'settled')
+  await until(()=>folio('#vcp-root')?.innerText.includes('主机不可达'))
+  await __wait(100)
+  const offline=!mount.querySelector('iframe')
+  fakeCtx.connection.rpc=rpc
+  // Hold a fresh host check. No script may inherit the previous card's
+  // approval, including while the new audience has not been determined.
+  let resolve
+  policy=()=>new Promise(done=>{resolve=done})
+  renderMessage(card.replace('脚本示例','核验中'),'settled')
+  await until(()=>resolve&&folio('#vcp-root')?.innerText.includes('核验中'))
+  const waiting=!mount.querySelector('iframe')
+  resolve({blocked:true})
+  await __wait(130)
+  const denied=!mount.querySelector('iframe')
+  mount.querySelector('.vcp-run button').click()
+  await until(()=>mount.querySelector('iframe'))
+  const local=mount.innerText.includes('停止运行')
+  mount.querySelector('.vcp-run button').click()
+  await until(()=>folio('#vcp-root')?.innerText.includes('核验中'))
+  mount.querySelector('[data-action=refresh]').click()
+  await __wait(120)
+  const stopped=!mount.querySelector('iframe') && mount.innerText.includes('仅运行此卡')
   sw('可信模式').click()
-  await until(()=>!mount.querySelector('iframe'))
+  await until(()=>!mount.querySelector('iframe')&&folio('#vcp-root')?.innerText.includes('核验中'))
   return verdict({
+    '主机不可达时不继承页面授权':offline,
     '默认脚本关闭，不能通过本地存储预先授权':inert,
     '流式脚本不执行':pending,
     '中断不执行':interrupted,
     '完成后在没有同源权限的沙箱运行':sandbox==='allow-scripts' && !window.__unsafe,
     '消息按来源校验并自适应高度':size && height>=240,
     '发送需要单独确认':confirmation,
-    '关闭可信模式恢复静态显示':folio('#vcp-root')?.innerText.includes('脚本示例') && !mount.querySelector('script'),
+    '核验中与主机判定为受限时不继承页面授权':waiting&&denied,
+    '受限会话保留单卡明确授权':local,
+    '可信模式下手动停止后离屏再返回仍不运行':pausedOffscreen,
+    '停止后局部刷新不会重新运行脚本':stopped,
+    '关闭可信模式恢复静态显示':folio('#vcp-root')?.innerText.includes('核验中') && !mount.querySelector('script'),
   },{height,sandbox})
 }
 
@@ -674,10 +726,29 @@ async function media() {
   window.katex=Object.freeze({id:'host-math'})
   await __boot()
   const mount=document.getElementById('mount')
-  const text='<div id="vcp-root"><p>$$a^2+b^2=c^2$$</p><pre><code class="language-mermaid">graph LR\nA-->B</code></pre></div>'
-  renderMessage(text+'\n'+text,'settled')
-  await until(()=>folioAll('svg[id^="mermaid"]',mount).length===2 && folioAll('.katex',mount).length===2,12000)
+  const prices='<p class="prices">Q1 营收 $12.4M，Q2 增至 $18.9M</p><table><tr><td>$19</td><td>$49</td></tr>'+
+    '<svg><text>$10 - $20 $$x$$</text></svg><code>$n$</code>'
+  renderMessage('<div id="vcp-root">'+prices+'</div>','settled')
+  await until(()=>folio('.prices',mount))
+  const noMath=!vendorFiles().some(f=>f.name==='folio-math.js')&&!document.querySelector('[data-folio-math]')
+  const graph='<pre><code class="language-mermaid">graph LR\nA-->B\nclick A "https://example.org/guide"</code></pre>'
+  const explicit='<p class="explicit">$$\\text{price $x$}$$ 和 \\(\\text{price $y$}\\)</p>'
+  const text='<div id="vcp-root">'+prices+explicit+graph+'</div>'
+  const inline='<div id="vcp-root"><p class="inline">原价 $19，现价 $9，公式 $x^2$</p><p class="tight">$19，折后$x$</p>'+graph+'</div>'
+  renderMessage(text+'\n'+inline,'settled')
+  await until(()=>folioAll('svg[id^="mermaid"]',mount).length===2 && folioAll('.katex',mount).length===4,12000)
   const ids=[...folioAll('svg[id^="mermaid"]',mount)].map(el=>el.id)
+  await until(()=>mount.querySelectorAll('[data-folio-risk]').length===2)
+  const links=folioAll('.mermaid svg a',mount)
+  const renderer=await import(performance.getEntriesByType('resource').find(e=>e.name.includes('/folio-render.js')).name)
+  const host=document.createElement('div')
+  const preview=renderer.mount(host,{},()=>{},{readOnly:true,collect(){}})
+  preview.update({source:text,page:false,streaming:false,override:''})
+  await preview.settle()
+  const svg=host.shadowRoot.querySelector('.mermaid svg')
+  const readOnly=!!svg?.querySelector('path')&&[...svg.querySelectorAll('a')].every(a=>
+    !a.hasAttribute('href')&&!a.hasAttribute('xlink:href')&&!a.hasAttribute('target'))
+  preview.destroy()
   const names=vendorFiles().map(file=>file.name)
   const diagramFiles=vendorFiles().filter(f=>/^folio-(?:diagrams|[A-Za-z0-9]{8})\.js$/.test(f.name))
   const diagramBytes=diagramFiles.reduce((n,v)=>n+v.bytes,0)
@@ -685,7 +756,16 @@ async function media() {
     '流程图按需加载且模块不重复':diagramBytes>100000 && diagramBytes<800000&&diagramFiles.length<=4&&diagramFiles.length===new Set(diagramFiles.map(f=>f.name)).size,
     '宿主全局库保持原样':window.mermaid?.id==='host-diagrams'&&window.katex?.id==='host-math'&&window.renderMathInElement===undefined,
     '双图各自有 SVG id':new Set(ids).size===2,
-    '双卡公式渲染':folioAll('.katex',mount).length===2,
+    '双卡公式渲染':folioAll('.katex',mount).length===4,
+    '行间和显式行内公式内部的美元符保持原样':folioAll('.explicit annotation',mount).map(el=>el.textContent).join('|')==='\\text{price $x$}|\\text{price $y$}',
+    '金额、跨单元格、SVG 和代码不触发公式加载':noMath,
+    '同卡混排仅渲染公式':folio('.prices',mount).textContent==='Q1 营收 $12.4M，Q2 增至 $18.9M'&&
+      folio('svg text',mount).textContent==='$10 - $20 $$x$$'&&folio('.inline .katex',mount)?.textContent.includes('x')&&
+      folio('.inline',mount).textContent.startsWith('原价 $19，现价 $9，公式 ')&&
+      folio('.tight',mount).textContent.startsWith('$19，折后')&&folio('.tight .katex',mount)?.textContent.includes('x'),
+    '图表外链使用新窗口并提示':links.length===2&&links.every(a=>a.getAttribute('href')==='https://example.org/guide'&&
+      a.getAttribute('target')==='_blank'&&a.getAttribute('rel')==='noopener noreferrer')&&mount.textContent.includes('点击外部链接'),
+    '只读图表保留绘图并移除链接':readOnly,
     '每个依赖请求一次':['folio-diagrams.js','folio-math.js'].every(n=>names.filter(k=>k===n).length===1),
   },{ids,names,diagramBytes})
 }
@@ -889,6 +969,39 @@ async function tools() {
   const old=one.querySelector('[data-vcp-card]')
   const sibling=two.querySelector('[data-vcp-card]')
   const all=one.querySelectorAll('.vcp-tools button').length===7
+  // The standard card fixture hides the toolbar outside the message area.
+  // Make both the anchor and its descendants focusable as in the Web client.
+  const toolbar=document.getElementById('fixture-tools')
+  toolbar.hidden=false
+  toolbar.style='position:fixed;bottom:12px;left:12px'
+  await settings()
+  const anchor=document.getElementById('dsh-folio-toggle')
+  await until(()=>document.getElementById('dsh-folio-panel'))
+  const panel=document.getElementById('dsh-folio-panel')
+  const focusIn=panel.contains(document.activeElement)
+  const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+  const bounds=anchor.getBoundingClientRect
+  let calls=0
+  anchor.getBoundingClientRect=function(){calls++;return bounds.call(this)}
+  // Opening and fetching the library count can both trigger a resize.
+  // Wait for those measurements to finish before counting scroll work.
+  for(let i=0,quiet=0;i<24&&quiet<3;i++){
+    const before=calls
+    await frame()
+    quiet=calls===before?quiet+1:0
+  }
+  calls=0
+  panel.dispatchEvent(new Event('scroll'))
+  await frame()
+  const local=calls===0
+  for(let i=0;i<6;i++)window.dispatchEvent(new Event('scroll'))
+  await frame()
+  delete anchor.getBoundingClientRect
+  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
+  await until(()=>!panel.isConnected)
+  const returned=document.activeElement===anchor
+  toolbar.hidden=true
+  toolbar.removeAttribute('style')
   click('source')
   await until(()=>one.querySelector('.vcp-source'))
   const raw=one.querySelector('.vcp-source').textContent===sample && !one.querySelector('script') && !window.__shouldNever
@@ -916,16 +1029,19 @@ async function tools() {
   const img=await pixels(file.blob)
   return verdict({
     '两张卡片独立操作':all&&retained,
+    '浮层移入焦点，Esc 后返回触发按钮':focusIn&&returned,
+    '浮层内滚动不测锚点，外部连滚每帧只测一次':local&&calls===1,
     '查看的是真实源文，源码不执行':raw&&disabled,
     '剪贴板文本与原文一致':copied===sample,
     '从源码返回保留原渲染节点':restored,
     '全屏降级与 Esc 返回':full&&back,
     'PNG 标题、格式与高度，不含操作栏':file.filename==='静态卡.png'&&file.blob.type==='image/png'&&img.height===200,
     '导出像素匹配卡片背景':img.read(60,160)==='22,101,82,255',
-  },{width:img.width,height:img.height,pixel:img.read(60,160),full,back,raw,copied})
+  },{width:img.width,height:img.height,pixel:img.read(60,160),full,back,raw,copied,focusIn,returned,local,calls})
 }
 
 async function scriptExport() {
+  scriptHost()
   await __boot()
   const files=captureFiles()
   const sample='<div id="vcp-root"><canvas width="100" height="70"></canvas><script>const c=document.querySelector("canvas").getContext("2d");c.fillStyle="#af30cb";c.fillRect(0,0,100,70);input("已画图")</script></div>'
@@ -968,6 +1084,7 @@ Object.assign(additionalScenarios,{TOOLS:tools,SCRIPTEXPORT:scriptExport})
 
 // Real theme module, no chat preferences used to recolor old messages.
 async function themes() {
+  scriptHost()
   await __boot()
   const files=captureFiles()
   const mount=document.querySelector('#mount')
@@ -1036,7 +1153,119 @@ async function restoreSaved() {
   const off=sw('可信模式').disabled&&sw('可信模式').ariaChecked==='false'&&!writes[0].aesthetic&&!writes[0].render
   return verdict({'新浏览器读取主机偏好，不覆盖已有状态':restored,'可信模式仅存在页面中':isolated,'关闭 HTML 时重置依赖项':off},{writes})
 }
-Object.assign(additionalScenarios,{THEMES:themes,RESTORE:restoreSaved})
+async function draftCancel() {
+  const {builtins}=await import('/dsh-folio/vendor/vcp-themes.js')
+  const visual=builtins['linear-dark']
+  const jobs=[],cancelled=[]
+  fakeCtx.connection={rpc:{call:async (ns,method,payload,signal)=>{
+    if(method==='list-styles')return {value:{styles:[{slug:'linear-dark',name:visual.label,visual}]}}
+    if(method==='list-fonts')return {value:{aliasMap:{},installed:{}}}
+    if(method==='ai-generate')return new Promise(resolve=>jobs.push({payload,signal,resolve}))
+    if(method==='cancel-draft'){cancelled.push(payload.requestId);return {value:true}}
+    return {value:{render:true,aesthetic:false}}
+  }}}
+  await __boot()
+  await settings()
+  await until(()=>document.querySelector('.vcp-browse'))
+  document.querySelector('.vcp-browse').click()
+  await until(()=>document.querySelector('.aes-new'))
+  document.querySelector('.aes-new').click()
+  await until(()=>document.querySelector('.aes-modal[open] .aes-ta'))
+  const editor=document.querySelector('.aes-modal[open]')
+  const field=editor.querySelector('.aes-fields input')
+  field.value='保留的名字'
+  field.dispatchEvent(new Event('input',{bubbles:true}))
+  const idea=editor.querySelector('.aes-ta')
+  const button=editor.querySelector('.aes-ta + button')
+  idea.value='深蓝色的信封'
+  const start=async count=>{
+    button.click()
+    await until(()=>jobs.length===count&&button.textContent==='停止生成'&&!button.matches(':disabled'))
+  }
+  const finish=(index,name)=>jobs[index].resolve({value:{slug:'test',name,desc:'',tags:'',scene:'',colors:[],
+    fonts:{title:[],subtitle:[],body:[],deco:[]},appearance:{}}})
+  const stopped=i=>jobs[i].signal.aborted&&cancelled[i]===jobs[i].payload.requestId
+  await start(1)
+  button.click()
+  await until(()=>button.textContent==='生成草稿'&&cancelled.length===1)
+  const checks={}
+  checks['停止时同时取消传输和宿主请求，保留编辑内容']=stopped(0)&&field.value==='保留的名字'&&!idea.disabled
+  await start(2)
+  finish(0,'迟到的结果')
+  await __wait(50)
+  checks['迟到的结果不能覆盖新请求']=jobs[0].payload.requestId!==jobs[1].payload.requestId&&
+    button.textContent==='停止生成'&&field.value==='保留的名字'
+  finish(1,'新风格')
+  await until(()=>field.value==='新风格'&&button.textContent==='生成草稿')
+  await start(3)
+  editor.querySelector('[aria-label="关闭编辑器"]').click()
+  await until(()=>!editor.isConnected&&cancelled.length===2)
+  finish(2,'已关闭')
+  await __wait(50)
+  checks['关闭编辑器只停止进行中的生成']=jobs[2].signal.aborted&&cancelled[1]===jobs[2].payload.requestId&&
+    !jobs[1].signal.aborted&&!!document.querySelector('.aes-view[open]')
+  return verdict(checks)
+}
+Object.assign(additionalScenarios,{DRAFTCANCEL:draftCancel})
+
+async function fontKeys() {
+  const {builtins}=await import('/dsh-folio/vendor/vcp-themes.js')
+  const visual=builtins['linear-dark']
+  fakeCtx.connection={rpc:{call:async (ns,method)=>{
+    if(method==='list-styles') return {value:{styles:[{slug:'linear-dark',name:visual.label,visual}]}}
+    if(method==='list-fonts') return {value:{aliasMap:{},installed:{}}}
+    return {value:{render:true,aesthetic:false}}
+  }}}
+  await __boot()
+  await settings()
+  await until(()=>document.querySelector('.vcp-browse'))
+  document.querySelector('.vcp-browse').click()
+  await until(()=>document.querySelector('.aes-new'))
+  document.querySelector('.aes-new').click()
+  const editor=()=>document.querySelector('.aes-modal[open]')
+  await until(()=>editor()?.querySelector('.aes-fontcat-search'))
+  const name=editor().querySelector('.aes-fields input')
+  const box=editor().querySelector('[aria-label="搜索标题字体"]')
+  const enter=(input,value)=>{
+    input.value=value
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+  }
+  const key=(key,isComposing=false)=>!box.dispatchEvent(new KeyboardEvent('keydown',{key,isComposing,bubbles:true,cancelable:true}))
+  const active=()=>document.getElementById(box.getAttribute('aria-activedescendant'))
+  const expanded=()=>box.getAttribute('aria-expanded')==='true'
+  enter(name,'待保存的配色')
+  box.focus()
+  await until(expanded)
+  const checks={}
+  checks['字体搜索框关联列表']=box.role==='combobox'&&document.getElementById(box.getAttribute('aria-controls'))?.role==='listbox'
+  checks['输入法组字时不接管按键']=!key('Escape',true)&&!key('ArrowDown',true)&&expanded()
+  enter(box,'宋体')
+  await until(()=>editor().querySelectorAll('[role=option]').length===3)
+  key('ArrowDown')
+  await until(()=>active()?.textContent.includes('Songti SC'))
+  key('ArrowDown')
+  await until(()=>active()?.textContent.includes('SimSun'))
+  key('ArrowUp')
+  await until(()=>active()?.textContent.includes('Songti SC'))
+  checks['高亮时焦点留在输入框']=document.activeElement===box&&active().getAttribute('aria-selected')==='true'
+  key('Enter')
+  await until(()=>!expanded())
+  checks['按回车只添加高亮字体']=document.activeElement===box&&editor().querySelectorAll('.aes-chip').length===1&&
+    editor().querySelector('.aes-chip')?.textContent==='Songti SC'
+  key('ArrowDown')
+  await until(expanded)
+  enter(box,'未匹配的搜索')
+  await until(()=>editor().querySelector('.aes-fontcat-menu')?.textContent.includes('没有匹配'))
+  checks['首次 Escape 阻止原生关闭']=key('Escape')
+  await until(()=>!expanded())
+  checks['只收起菜单，保留未保存的编辑和焦点']=document.activeElement===box&&box.isConnected&&box.value===''&&
+    !box.hasAttribute('aria-controls')&&!box.hasAttribute('aria-activedescendant')&&name.value==='待保存的配色'
+  key('Escape')
+  await until(()=>!editor())
+  checks['再次 Escape 只关闭风格编辑器']=!!document.querySelector('.aes-view[open]')
+  return verdict(checks)
+}
+Object.assign(additionalScenarios,{THEMES:themes,RESTORE:restoreSaved,FONTKEYS:fontKeys})
 
 // Use the executable examples in the shipped Markdown rather than copies.
 async function catalogExamples() {
@@ -1115,7 +1344,10 @@ async function mediaExport() {
   const files=captureFiles()
   const mount=document.getElementById('mount')
   mount.style.width='500px'
-  const source='<div id="vcp-root" data-vcp-style="notion-doc"><h2>计算过程</h2><p>$$a^2+b^2=c^2$$</p><pre><code class="language-mermaid">graph LR\nA[Start]-->B[End]</code></pre></div>'
+  const tile=document.createElement('canvas')
+  tile.width=tile.height=4
+  const jpeg=tile.toDataURL('image/jpeg')
+  const source='<div id="vcp-root" data-vcp-style="notion-doc"><h2 style="display:grid;justify-items:end;-webkit-text-fill-color:rgb(10,20,30)">计算过程</h2><p>$$a^2+b^2=c^2$$</p><pre><code class="language-mermaid">graph LR\nA[Start]-->B[End]</code></pre><img src="'+jpeg+'"></div>'
   renderMessage(source,'done')
   await until(()=>folio('.vcp-mermaid-toolbar',mount)&&folio('.katex',mount),11000)
   const trigger=async name=>{
@@ -1134,7 +1366,27 @@ async function mediaExport() {
   document.body.append(iframe)
   await until(()=>iframe.contentDocument?.querySelector('.mermaid svg'))
   const offline=iframe.contentDocument
-  const png=await trigger('png')
+  await folio('img',mount).decode()
+  const reads=window.getComputedStyle
+  const serialize=XMLSerializer.prototype.serializeToString
+  let png,snapshot='',svgPseudo=0
+  try {
+    window.getComputedStyle=(node,pseudo)=>{
+      if(node instanceof SVGElement && pseudo)svgPseudo++
+      return reads(node,pseudo)
+    }
+    XMLSerializer.prototype.serializeToString=function(node){
+      const xml=serialize.call(this,node)
+      if(xml.includes('vcp-root'))snapshot=xml
+      return xml
+    }
+    png=await trigger('png')
+  } finally {
+    window.getComputedStyle=reads
+    XMLSerializer.prototype.serializeToString=serialize
+  }
+  // Chromium may serialize justify-items and align-items as place-items.
+  const heading=new DOMParser().parseFromString(snapshot,'application/xhtml+xml').querySelector('h2')?.style
   const bitmap=await createImageBitmap(png)
   const canvas=document.createElement('canvas')
   canvas.width=bitmap.width
@@ -1150,12 +1402,20 @@ async function mediaExport() {
     for(let i=0;i<data.length;i+=4) if (Math.min(data[i],data[i+1],data[i+2])<170&&data[i+3]>120)painted++
     return painted
   })
+  const toolbar=!!folio('.vcp-mermaid-toolbar',mount)
+  renderMessage('<div id="vcp-root"><p class="prices">$12 到 $23</p><table><tr><td>$19</td><td>$49</td></tr></table></div>','done')
+  await until(()=>folio('.prices',mount))
+  const prices=await (await trigger('html')).text()
   return verdict({
+    '金额不嵌入此前使用的公式字体':prices.includes('$12 到 $23')&&!prices.includes('FolioKaTeX_')&&!prices.includes('data:font/woff2'),
     '导出公式附字体与样式许可':hasFontNotice(offline) && offline.querySelector('[data-folio-licenses]').textContent.includes('Khan Academy'),
     '下载保留公式、图表和内嵌字体':!!offline.querySelector('.katex')&&!!offline.querySelector('.mermaid svg')&&/data:font\/woff2;base64,/.test(doc),
-    '去除无效下载控件且原图工具保留':!doc.includes('vcp-mermaid-toolbar')&&!!folio('.vcp-mermaid-toolbar',mount),
+    '去除无效下载控件且原图工具保留':!doc.includes('vcp-mermaid-toolbar')&&toolbar,
+    'PNG 复用本地 JPEG':snapshot.includes(jpeg),
+    'PNG 保留文字填充和网格对齐':heading?.justifyItems==='end'&&heading.webkitTextFillColor==='rgb(10, 20, 30)',
+    'SVG 子图形不读取伪元素样式':svgPseudo===0,
     'PNG 公式与图表区域均有实际像素':counts.every(n=>n>60)&&canvas.width===1000,
-  },{counts,size:png.size,dimensions:[canvas.width,canvas.height]})
+  },{counts,svgPseudo,justify:heading?.justifyItems,fill:heading?.webkitTextFillColor,xml:snapshot.length,size:png.size,dimensions:[canvas.width,canvas.height]})
 }
 Object.assign(additionalScenarios,{CATALOG:catalogExamples,MEDIAEXPORT:mediaExport,TYPES:textRules})
 
@@ -1204,12 +1464,16 @@ async function themeRetry() {
   await fetch('/__fail-themes-once')
   const mount=document.getElementById('mount')
   renderMessage('<div id="vcp-root" data-vcp-style="y2k-glass"><h2>卡片内容</h2></div>','settled')
-  await until(()=>folio('h2',mount)&&mount.innerText.includes('未匹配风格'))
+  await until(()=>folio('h2',mount)&&mount.querySelector('.vcp-kind')?.textContent==='风格加载失败')
   const kept=folio('h2',mount).textContent==='卡片内容'
   mount.querySelector('[data-action=refresh]').click()
   await until(()=>mount.querySelector('.vcp-kind')?.textContent==='透光玻璃')
   const accent=getComputedStyle(folio('[data-vcp-style]',mount)).getPropertyValue('--vcp-accent')
-  return verdict({'样式文件加载失败仍能阅读':kept,'单卡重试恢复带数字的风格':accent==='#8621C0'}, {accent})
+  renderMessage('<div id="vcp-root" data-vcp-style="unknown-theme"><style>h2{color:#123456}</style><h2>作者样式</h2></div>','settled')
+  await until(()=>mount.querySelector('.vcp-kind')?.textContent==='未匹配风格')
+  const unknown=getComputedStyle(folio('h2',mount)).color==='rgb(18, 52, 86)'
+  return verdict({'样式文件加载失败仍能阅读':kept,'单卡重试恢复带数字的风格':accent==='#8621C0',
+    '目录已加载但没有对应预设时保留作者样式':unknown}, {accent})
 }
 Object.assign(additionalScenarios,{THEMERETRY:themeRetry})
 
@@ -1376,8 +1640,8 @@ async function trend(){
 }
 Object.assign(additionalScenarios,{TREND:trend})
 
-// A trend always has a disclosure. Only the chart's own closed data table
-// should be disposable. Include a plain row as a control for the real observer.
+// Compare authored and generated disclosures with their initial state.
+// A plain row serves as a control for the real observer.
 async function recycleTrends() {
   await __boot()
   const graph = '<div data-folio-trend="项"><span data-value="7">周一</span><span data-value="14">周二</span></div>'
@@ -1385,11 +1649,19 @@ async function recycleTrends() {
   const cards = [
     graph, graph + graph, graph + '<input type="checkbox"><textarea></textarea>',
     '<details open data-folio-readings="chart"><summary>备注</summary>作者的内容</details>', fallback,
+    '<details><summary>关闭</summary>甲</details><details open><summary>展开</summary>乙</details>',
+    '<p>仅预览</p><script>void 0</script>',
+    '<details><summary>键盘焦点</summary>丙</details>',
   ].map(body => '<div id="vcp-root">' + body + '</div>')
   document.getElementById('scroller').style.height = '1100px'
   renderMessage([...cards, CARD_PLAIN].join('\n'), 'settled')
   await until(() => folioAll('[data-folio-inspect]').length === 4 && folio('details[open] table') && folio('.t'))
-  const [idle, mixed, edited, author, fallbackRow, control] = document.querySelectorAll('.vcp-row')
+  const [idle, mixed, edited, author, fallbackRow, original, preview, focused, control] = document.querySelectorAll('.vcp-row')
+  await until(() => folio('p', preview) && preview.querySelector('.vcp-run') && folio('summary', focused))
+  const untouched = folio('details', original)
+  const dormant = folio('p', preview)
+  const summary = folio('summary', focused)
+  summary.focus({preventScroll:true})
   const first = folio('#vcp-root', idle)
   const opened = folioAll('details', mixed)[1]
   const note = folio('details', author)
@@ -1405,14 +1677,18 @@ async function recycleTrends() {
   await until(() => !folio('.t', control))
   const released = !idle.querySelector('[data-vcp-card]') && !first.isConnected
   const placeholder = idle.offsetHeight
+  const recycled = !untouched.isConnected && !dormant.isConnected
   __scrollTo(2900)
-  await until(() => folio('[data-folio-inspect]', idle) && folio('.t', control))
+  await until(() => folio('[data-folio-inspect]', idle) && folio('.t', control) && folio('p', preview) && folio('details', original))
   const cursor = folio('[data-folio-inspect]', idle)
   cursor.dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true}))
   return verdict({
     '收起的趋势图离屏后卸载并保留高度': released && height > 50 && height === placeholder,
     '回到视口重建图表、原始数据和键盘读数': first !== folio('#vcp-root', idle) &&
       folioAll('tbody tr', idle).length === 2 && cursor.ariaValueText === '周一 · 7 项',
+    '未操作的折叠区和静态脚本预览离屏可回收且恢复默认状态': recycled &&
+      folioAll('details', original).map(el=>el.open).join() === 'false,true' && !preview.querySelector('iframe'),
+    '离屏保留键盘焦点': summary.isConnected && summary.matches(':focus'),
     '同卡任一表格已展开就保持挂载': opened.isConnected && opened.open,
     '用户收起的手写折叠区和默认展开的备用表格保持原状':
       note.isConnected && !note.open && data.isConnected && !data.open,
@@ -1538,12 +1814,32 @@ async function linkedFonts(){
   const hosts=folioAll('#vcp-root').map(node=>node.getRootNode().host)
   const {save,savePair}=await import('/dsh-folio/vendor/folio-export.js')
   const signal=new AbortController().signal
-  await savePair(hosts.map((host,i)=>({host,title:'卡片 '+i})),'html','对比',signal)
+  const original=window.fetch
+  let requests=0
+  try {
+    window.fetch=(url,init)=>{
+      if(url==='/dsh-folio/fonts/'+builtin+'.woff2')requests++
+      return original(url,init)
+    }
+    await savePair(hosts.map((host,i)=>({host,title:'卡片 '+i})),'html','对比',signal)
+  } finally {
+    window.fetch=original
+  }
   const pair=await files[1].blob.text()
+  const frame=document.createElement('iframe')
+  const ready=new Promise(resolve=>{frame.onload=resolve})
+  frame.srcdoc=pair
+  document.body.append(frame)
+  await ready
+  const doc=frame.contentDocument
+  const roots=[...doc.querySelectorAll('article > div')].map(n=>n.shadowRoot)
+  const shared=(await doc.fonts.load('16px '+builtin,'Letters')).length===1 && roots.length===2 &&
+    roots.every(r=>r && !r.querySelector('style').textContent.includes('@font-face') &&
+      doc.defaultView.getComputedStyle(r.querySelector('p')).fontFamily.includes(builtin))
+  frame.remove()
 
   // A user directory can also supply a font with the exact same filename.
   // Simulate the server returning that asset without X-Folio-Bundled.
-  const original=window.fetch
   let redirected=false, skipped
   try {
     window.fetch=(url,init)=>{
@@ -1565,9 +1861,10 @@ async function linkedFonts(){
     '并发字体查询共享 RPC 且兼容 Cordis getter':lookups===1,
     '浏览器分别加载内置及自备字体且各注册一次':fonts,
     '离线导出含内嵌字形和许可，排除自备字体文件':embedded(file)===1 && hasFontNotice(singleDoc) && !file.includes('/dsh-folio/fonts/') && !file.includes(extraPath),
-    '对比导出两张卡片共用一份许可，排除自备字体':embedded(pair)===2 && hasFontNotice(pairDoc) && !pair.includes(extraPath),
+    '对比导出两张卡片共用文档级字体，仅读取和嵌入一次':requests===1 && embedded(pair)===1 && embedded(pairDoc.head.textContent)===1 && shared,
+    '双卡只含许可字体，不携带自备路径':hasFontNotice(pairDoc) && !pair.includes('/dsh-folio/fonts/') && !pair.includes(extraPath),
     '自备目录覆盖同名内置文件时不嵌入字体':redirected && skipped && embedded(external)===0 && !external.includes('/dsh-folio/fonts/') && !external.includes(extraPath),
-  },{lookups,bytes:file.length})
+  },{lookups,requests,bytes:files[0].blob.size,pairBytes:files[1].blob.size})
 }
 
 async function keepStyle(){
@@ -1873,14 +2170,23 @@ async function desktopReport() {
   await click('html')
   await until(()=>files.length===3)
   checks['恢复后导出原版']=!(await files[2].blob.text()).includes('data-folio-fit')
+  let trialWrites=0
+  const observer=new MutationObserver(records=>{trialWrites+=records.length})
+  observer.observe(root(),{attributes:true,subtree:true,attributeFilter:['data-folio-fit']})
   await resize(390)
+  await until(()=>!button())
   await resize(860)
+  await until(()=>button()?.ariaPressed==='false')
+  observer.disconnect()
+  checks['手选原版缩放时不试写网格']=trialWrites===0
   checks['宽度变化保留手选原版']=button()?.ariaPressed==='false'&&rendered().offsetHeight===full
   await click('compact')
   await until(()=>button()?.ariaPressed==='true')
   await resize(390)
+  await until(()=>!button())
   checks['手机用作者原有规则']=!button()&&font('h2')===23&&!folio('[data-folio-fit]')
   await resize(860)
+  await until(()=>button()?.ariaPressed==='true')
   checks['回到桌面无重排循环']=button()?.ariaPressed==='true'&&rendered().offsetHeight===compact&&rendered().textContent===text
   // Measure the settled layout even if the author animates every property.
   // The style must still be available to the report after the measurement.
@@ -1935,9 +2241,40 @@ async function desktopReport() {
     await write(source)
     checks[name+'保持原样']=!button()&&!folio('[data-folio-fit]')&&getComputedStyle(rendered()).display==='block'
   }
+  // Resource hydration changes the preferred column widths but not the stage.
+  await write(report.replace('<section><h2>','<section data-vcp-preset="wabi_sabi"><h2>')
+    .replace('</style>','#vcp-root section[data-vcp-color-done]{width:520px}</style>'))
+  await until(()=>folio('[data-vcp-color-done]'))
+  checks['异步配色后重新核对列宽']=getComputedStyle(rendered()).display==='block' && root().scrollWidth<=root().clientWidth+1
   await write(report,'interrupted')
   checks['中断结果不接管布局']=!button()&&!!folio('#vcp-root')&&!folio('[data-folio-fit]')
-  return verdict(checks,{compact,full})
+  // Flush multiple distinct deltas on a single renderer. Only the last delta
+  // changes the stylesheet and title. A final settled frame reuses both.
+  const renderer=await import(performance.getEntriesByType('resource').find(e=>e.name.includes('/folio-render.js')).name)
+  const probe=document.createElement('div')
+  const reports=[]
+  const surface=renderer.mount(probe,{},state=>reports.push(state))
+  const replace=CSSStyleSheet.prototype.replaceSync
+  let parses=0
+  CSSStyleSheet.prototype.replaceSync=function(text){
+    if(text.includes('--folio-test-progress'))parses++
+    return replace.call(this,text)
+  }
+  try{
+    for(let i=0;i<5;i++){
+      const title=i<3?'开始':'结束'
+      const source='<div id="vcp-root"><style>p{--folio-test-progress:'+(i<3?1:2)+'}</style><h2>'+title+'</h2><p>'+i+'</p></div>'
+      surface.update({source,page:false,streaming:i<4,override:''})
+      await surface.settle()
+    }
+    checks['流式正文更新复用相同 CSS，变更时重新处理']=parses===2&&probe.shadowRoot.querySelector('p').textContent==='4'&&
+      /--folio-test-progress:\s*2/.test(probe.shadowRoot.querySelector('[data-folio-layer=author]').textContent)
+    checks['只通知新的渲染状态']=reports.map(s=>s.title).join()==='开始,结束'
+  }finally{
+    CSSStyleSheet.prototype.replaceSync=replace
+    surface.destroy()
+  }
+  return verdict(checks,{compact,full,parses,trialWrites})
 }
 Object.assign(additionalScenarios,{DESKTOPREPORT:desktopReport})
 
@@ -1954,7 +2291,7 @@ function chatRow(nodes,text,options){
     lead,rendered,tail)
   return h('div',{'data-chat-flow-kind':kind,'data-chat-group-part':group,'data-chat-node-key':key},
     h('div',{'data-plugin':provider},h('div',{'data-streaming':status==='running'||undefined},
-      h('div',null,body,status==='interrupted'?h('span',null,'回复已中断'):null))))
+      h('div',null,options.wrap?options.wrap(body):body,status==='interrupted'?h('span',null,'回复已中断'):null))))
 }
 async function chatFixture(){
   await __boot()
@@ -2133,6 +2470,67 @@ async function nativeStream(){
   await until(()=>folio('.t'))
   checks['围栏中的结束标签保留为代码，下一张独立卡片可显示']=find('code').textContent==='</div>'&&
     find('.fixture_markdown').textContent.includes(unfinished)&&folioAll('.t').length===1
+  const wrapped={status:'running',wrap:body=>h('div',null,h('div',null,body))}
+  await view(CARD_PLAIN,wrapped)
+  await until(()=>folio('.t'))
+  const stable=folio('.t')
+  await view(CARD_PLAIN+'\n追加',wrapped)
+  checks['多层布局下流式追加正文保留已闭合卡片']=stable===folio('.t')&&find('.fixture_markdown').innerText.includes('追加')
+  await view(CARD_PLAIN+'\n追加',{...wrapped,rendered:h('p',null,CARD_PLAIN+'\n追加')})
+  checks['同文改为转义段落后不沿用缓存']=!find('[data-folio-mount]')&&find('p').textContent===CARD_PLAIN+'\n追加'
+  for(const [label,wrap] of [
+    ['第三方子树',body=>h('div',{'data-plugin':'foreign'},body)],
+    ['控件子树',body=>h('div',{role:'button'},body)],
+    ['重复候选',body=>h('div',null,body,h('div',{className:'duplicate_markdown'},CARD_PLAIN))],
+  ]){
+    await view(CARD_PLAIN,{wrap})
+    checks[label+'不挂载卡片']=!find('[data-folio-mount]')&&find('.fixture_markdown').textContent===CARD_PLAIN
+  }
+  await view('<div id="vcp-root"><h2>操作</h2><script>input("本页确认")</script></div>')
+  await until(()=>find('.vcp-run button'))
+  find('.vcp-run button').click()
+  await until(()=>find('.vcp-confirm'))
+  const frame=find('iframe'),context=frame.contentWindow,slot=find('[data-folio-mount]'),md=find('.fixture_markdown')
+  for(const [label,move] of [
+    ['缺少',undefined],['抛出异常',()=>{throw new DOMException('Unsupported','HierarchyRequestError')}],
+  ]){
+    const paragraph=document.createElement('p'),newline=document.createTextNode('\n')
+    paragraph.textContent='新段落'
+    md.moveBefore=move
+    try{
+      slot.after(paragraph,newline)
+      await __wait(50)
+      checks['moveBefore '+label+'时保留段落顺序及原沙箱']=paragraph.nextSibling===newline&&newline.nextSibling===slot&&
+        frame.isConnected&&frame.contentWindow===context&&!!find('.vcp-confirm')
+    }finally{
+      delete md.moveBefore
+      paragraph.remove()
+      newline.remove()
+      await __wait(20)
+    }
+  }
+  // A completed stream can have the exact same content and report as its
+  // last frame. Pairing must update even without another renderer callback.
+  const nodes=new Map(),useChat=select=>select({nodes})
+  const Toolbar=registrations.get('conversation.input.left').comp
+  const drawPair=status=>{
+    const base=chatRow(nodes,CARD_PLAIN,{id:'base'})
+    const next=new Map()
+    const reply=chatRow(next,CARD_PLAIN.replace('probe-card','second'),{id:'second',status})
+    for(const [key,node] of next)nodes.set(key,node)
+    root.render(h(React.Fragment,null,base,reply,h(Toolbar,{sessionId:'test-chat',useChat})))
+  }
+  const buttons=()=>[...document.querySelectorAll('.vcp-tools [data-action=compare]')]
+  drawPair('running')
+  await until(()=>buttons().length===2&&!buttons()[0].disabled&&buttons()[1].disabled&&folioAll('.t').length===2)
+  buttons()[0].click()
+  await until(()=>buttons()[0].ariaPressed==='true')
+  const second=folioAll('.t')[1]
+  drawPair('settled')
+  await until(()=>buttons().length===2&&!buttons()[1].disabled)
+  await __wait(80)
+  checks['已选基准时另一条流式回复结束即可配对']=buttons()[0].ariaPressed==='true'&&
+    buttons()[1].hasAttribute('data-pairing')&&buttons()[1].ariaLabel==='与基准卡对比'&&folioAll('.t')[1]===second
   root.unmount()
   return verdict(checks)
 }

@@ -30,14 +30,23 @@ function tallReport(root: HTMLElement) {
 }
 
 export function fitDesktop(root: HTMLElement, layer: HTMLStyleElement, mode: CardFrame['desktop']) {
-  if (!layer.textContent && (!mode || !tallReport(root) || !reportBody(root))) return
+  const applied = !!layer.textContent
+  // A manual opt-out belongs to a report already verified by auto layout.
+  // Keep the switch available without ever reapplying a trial grid to it.
+  const candidate = () => (mode && tallReport(root) ? reportBody(root) : undefined)
+  const initial = applied ? undefined : candidate()
+  if (!applied && (!initial || mode === 'original')) return initial ? false : undefined
   // Author transitions can make a synchronous size check see the previous
   // layout. Suspend them only while testing the candidate layouts.
   const mask = layer.ownerDocument.createElement('style')
   mask.textContent = '#vcp-root,#vcp-root *{transition:none!important}'
   layer.after(mask)
   try {
-    return measureDesktop(root, layer, mode)
+    if (applied) reset(root, layer)
+    const report = initial ?? candidate()
+    if (!report) return
+    if (mode === 'original') return false
+    return measureDesktop(root, layer, report)
   } finally {
     // Commit the final dimensions before allowing transitions again.
     void root.offsetWidth
@@ -45,18 +54,19 @@ export function fitDesktop(root: HTMLElement, layer: HTMLStyleElement, mode: Car
   }
 }
 
+function reset(root: HTMLElement, layer: HTMLStyleElement) {
+  layer.textContent = ''
+  root.removeAttribute('data-folio-fit')
+  for (const el of root.querySelectorAll('[data-folio-fit]')) el.removeAttribute('data-folio-fit')
+}
+
 // Only generate declarations and selectors from bounded measurements and
 // numeric indices. Never concatenate author text, ids, styles or class names.
-function measureDesktop(root: HTMLElement, layer: HTMLStyleElement, mode: CardFrame['desktop']) {
-  function reset() {
-    layer.textContent = ''
-    root.removeAttribute('data-folio-fit')
-    for (const el of root.querySelectorAll('[data-folio-fit]')) el.removeAttribute('data-folio-fit')
-  }
-  if (layer.textContent) reset()
-  if (!mode || !tallReport(root)) return
-  const report = reportBody(root)
-  if (!report) return
+function measureDesktop(
+  root: HTMLElement,
+  layer: HTMLStyleElement,
+  report: NonNullable<ReturnType<typeof reportBody>>,
+) {
   const { body, sections } = report
   const nodes = root.querySelectorAll('*')
   if (nodes.length > 450) return
@@ -154,7 +164,6 @@ function measureDesktop(root: HTMLElement, layer: HTMLStyleElement, mode: CardFr
         )
       }
   }
-  for (const [el, id] of marks) el.dataset.folioFit = String(id)
   const basic = '@container folio-card (min-width:' + minWidth + 'px){' + inline.join('') + '}'
   function safe(grid: boolean) {
     // A fixed width can overlap the next column without making its parent
@@ -176,6 +185,7 @@ function measureDesktop(root: HTMLElement, layer: HTMLStyleElement, mode: CardFr
       )
     )
   }
+  let layout = basic
   if (columns) {
     // A standalone HTML export cannot re-run safe() on resize. Keep the tested
     // width for width-constrained sections. Use the outer stage for the guard,
@@ -201,13 +211,15 @@ function measureDesktop(root: HTMLElement, layer: HTMLStyleElement, mode: CardFr
           floor +
           'px)'
         : '@container folio-card (min-width:' + splitWidth + 'px)'
-    layer.textContent = basic + query + '{' + split.join('') + '}'
+    layout += query + '{' + split.join('') + '}'
   }
-  let useful = columns && safe(true)
-  if (!useful) {
+  // Complete all original-width reads before mutating the first selector.
+  for (const [el, id] of marks) el.dataset.folioFit = String(id)
+  layer.textContent = layout
+  if (safe(columns)) return true
+  if (columns) {
     layer.textContent = basic
-    useful = safe(false)
+    if (safe(false)) return true
   }
-  if (!useful || mode === 'original') reset()
-  return useful ? mode === 'auto' : undefined
+  reset(root, layer)
 }

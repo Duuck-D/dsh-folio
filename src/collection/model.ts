@@ -181,6 +181,55 @@ export function existingWork(items: Work[], draft: Work) {
   return items[match]
 }
 
+// Batch imports need only a yes/no answer after the exact ID check. Keep
+// the same stamp-to-node agreement as reconcile(..., false), including links
+// supplied by an edition. A proposed link is provisional until add() runs.
+export function workIndex(items: Work[]) {
+  const keys = new Set<string>()
+  const bare = new Set<string>()
+  const links = new Map<string, string | null>()
+  const aliases = new Map<string, number>()
+  function count(key: string, delta: number) {
+    aliases.set(key, (aliases.get(key) ?? 0) + delta)
+  }
+  function add({ key, origin }: Work) {
+    keys.add(key)
+    if (!origin?.stamp) return
+    const from = keyOf(origin.scope, 'stamp', origin.stamp)
+    const prior = links.get(from)
+    if (origin.node) {
+      const to = keyOf(origin.scope, 'node', origin.node)
+      if (prior === undefined) {
+        links.set(from, to)
+        if (bare.has(from)) count(to, 1)
+      } else if (prior && prior !== to) {
+        links.set(from, null)
+        if (bare.has(from)) count(prior, -1)
+      }
+    } else if (key === from && !bare.has(from)) {
+      bare.add(from)
+      if (prior) count(prior, 1)
+    }
+  }
+  function has({ key, origin }: Work) {
+    if (keys.has(key)) return true
+    if (!origin?.stamp || origin.edition) return false
+    const from = keyOf(origin.scope, 'stamp', origin.stamp)
+    const prior = links.get(from)
+    const node = origin.node && keyOf(origin.scope, 'node', origin.node)
+    const target = !node && key === from && prior ? prior : key
+    if (keys.has(target) && !(bare.has(target) && links.get(target))) return true
+    let matches = aliases.get(target) ?? 0
+    if (node && bare.has(from)) {
+      if (prior === undefined && node === target) return true
+      if (prior === target && node !== prior) matches--
+    }
+    return matches > 0
+  }
+  items.forEach(add)
+  return { add, has }
+}
+
 // A card can be collected before the user supplies the root issue
 // in the editor. Derive a view-only issue only from unanimous child links.
 export function workSeries(works: Work[]) {

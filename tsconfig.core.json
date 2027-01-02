@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": [],
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["src/core/*.ts", "tests/types/core.ts"],
+  "exclude": [
+    "src/core/index.ts", "src/core/model.ts", "src/core/ports.ts",
+    "src/core/reuse.ts", "src/core/studio.ts", "src/core/tasks.ts", "src/core/tabular.ts"
+  ]
+}

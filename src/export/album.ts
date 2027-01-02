@@ -1,7 +1,7 @@
 import { posterLimit } from '../collection/layout.ts'
-import { plainFrame } from '../collection/snapshot.ts'
-import { stillFrame } from '../collection/still.ts'
-import type { ToolProps, Work } from '../collection/types.ts'
+import type { Work } from '../collection/types.ts'
+import { offlineRenderer, type Options } from './offline.ts'
+import fontNotices from '../../licenses/FONT-NOTICES.txt'
 import reader from '../collection/album-reader.css'
 import { escape, notices } from './notices.ts'
 
@@ -43,80 +43,47 @@ export function coastline({ dark, light, sun, hill }: Book['ink']) {
   </svg>`
 }
 
-type Options = Pick<ToolProps, 'engine' | 'read' | 'signal' | 'items' | 'catalog'>
-
-// Build from freshly sanitized static artwork, never the user's running DOM.
 // Keep the card's styles and repeated SVG IDs in a separate declarative root.
-async function cardHtml({ read, engine, catalog, signal }: Options, work: Work, expanded: boolean) {
-  const frame = await read(work)
-  signal.throwIfAborted()
-  const clean = plainFrame(engine, frame)
-  if (expanded) {
-    for (const detail of clean.root.querySelectorAll('details')) detail.open = true
-    clean.frame.source = clean.root.outerHTML
-  }
-  const host = document.createElement('div')
-  let failure = ''
-  const surface = engine.mount(
-    host,
-    {
-      call: async () => {
-        throw Error('作品集只使用离线内容。')
-      },
-      reply: () => false,
-    },
-    state => {
-      failure = state.failure || ''
-    },
-    { readOnly: true, collect: () => {} },
+function cardHtml(root: HTMLElement, shadow: ShadowRoot) {
+  const sheet = [...shadow.querySelectorAll('style[data-folio-layer]:not([data-folio-layer="controls"])')]
+    .map(style => style.textContent)
+    .join('\n')
+    .replace(/<\/style/gi, '\\3c /style')
+  for (const node of root.querySelectorAll('[data-folio-inspect],.vcp-mermaid-toolbar')) node.remove()
+  return (
+    '<div class="card"><template shadowrootmode="open"><style>' +
+    sheet +
+    '</style><div data-folio-stage>' +
+    root.outerHTML +
+    '</div></template></div>'
   )
-  try {
-    // As in the library, streaming mode omits optional resource loaders.
-    surface.update({ ...clean.frame, catalog, streaming: true })
-    await surface.settle()
-    signal.throwIfAborted()
-    await stillFrame(host, signal)
-    signal.throwIfAborted()
-    const shadow = host.shadowRoot!
-    const root = shadow.getElementById('vcp-root')
-    if (failure || !root) throw Error('有作品未能生成静态卡面。')
-    if (root.querySelectorAll('*').length >= 12000) throw Error('单张作品过长，请减少内容后重试。')
-    const sheet = [...shadow.querySelectorAll('style[data-folio-layer]:not([data-folio-layer="controls"])')]
-      .map(style => style.textContent)
-      .join('\n')
-      .replace(/<\/style/gi, '\\3c /style')
-    for (const node of root.querySelectorAll('[data-folio-inspect],.vcp-mermaid-toolbar')) node.remove()
-    return (
-      '<div class="card"><template shadowrootmode="open"><style>' +
-      sheet +
-      '</style><div data-folio-stage>' +
-      root.outerHTML +
-      '</div></template></div>'
-    )
-  } finally {
-    surface.destroy()
-  }
 }
 
 export async function albumCards(options: Options, expanded: boolean) {
-  const { items, signal } = options
+  const { items } = options
+  const render = offlineRenderer(options, expanded)
   if (items.length < 2 || items.length > posterLimit || new Set(items.map(w => w.id)).size !== items.length)
     throw Error('请选择 2 至 ' + posterLimit + ' 张不同的卡片。')
   const cards = new Map<string, Blob>()
   let bytes = 0
+  let faces = ''
+  let skipped = false
   for (const item of items) {
-    signal.throwIfAborted()
-    const blob = new Blob([await cardHtml(options, item, expanded)])
+    const blob = await render(item, ({ root, shadow, fonts, skipped: partial }) => {
+      faces ||= fonts
+      skipped ||= partial
+      return new Blob([cardHtml(root, shadow)])
+    })
     bytes += blob.size
-    if (bytes > 32 * 1024 * 1024) throw Error('作品集过大，请减少作品数量。')
+    if (bytes + faces.length > 32 * 1024 * 1024) throw Error('作品集过大，请减少作品数量。')
     cards.set(item.id, blob)
   }
-  return cards
+  return { cards, faces, skipped }
 }
 
 // Fragment links work from file:// with scripts disabled. Only locally
 // generated coordinates, never user text, are used as attributes or CSS.
-export function albumHtml(book: Book, cards: Map<string, Blob>) {
+export function albumHtml(book: Book, { cards, faces }: Awaited<ReturnType<typeof albumCards>>) {
   const pages = pagesFor(book)
   const toc = pages.findIndex(p => p.type === 'contents')
   const title = escape(book.title)
@@ -126,8 +93,8 @@ export function albumHtml(book: Book, cards: Map<string, Blob>) {
     '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     '<meta name="referrer" content="no-referrer">',
-    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`,
-    `<title>${title}</title><style>:root{--ink:${dark};--mist:${light}}${reader}</style></head><body><main>`,
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">`,
+    `<title>${title}</title><style>${faces}:root{--ink:${dark};--mist:${light}}${reader}</style></head><body><main>`,
   ]
   for (const [i, page] of pages.entries()) {
     html.push(`<section id="p${i + 1}" class="${page.type}">`)
@@ -159,6 +126,6 @@ export function albumHtml(book: Book, cards: Map<string, Blob>) {
       '</nav></section>',
     )
   }
-  html.push('</main>', notices(), '</body></html>')
+  html.push('</main>', notices(faces ? fontNotices : undefined), '</body></html>')
   return new Blob(html, { type: 'text/html;charset=utf-8' })
 }

@@ -1,12 +1,12 @@
-import type { CardFrame, ReportView, Runtime, Surface } from '../core/ports.ts'
+import type { CardFrame, Report, ReportView, Runtime, Surface } from '../core/ports.ts'
 import { bareChart } from '../core/segments.ts'
 import { mentionsFace } from '../core/typefaces.ts'
 import { drawCharts, autoStyle, type CollectChart } from './chart.ts'
 import { drawDiagram } from './diagram.ts'
 import { fitDesktop } from './desktop.ts'
-import { readCard } from './parse.ts'
+import { cardReader } from './parse.ts'
 import { reconcile } from './reconcile.ts'
-import { paletteNodes, hasMath, typeset, colorize, typefaces } from './resources.ts'
+import { paletteNodes, typeset, colorize, typefaces } from './resources.ts'
 import controls from './controls.css'
 import paper from './paper.css'
 export { describeCard, staticCard } from './parse.ts'
@@ -16,7 +16,7 @@ export function mount(
   target: HTMLElement,
   runtime: Runtime,
   report: ReportView,
-  preview?: { readOnly: true; collect: CollectChart },
+  preview?: { readOnly: true; collect: CollectChart; offline?: boolean },
 ): Surface {
   const shadow = target.shadowRoot || target.attachShadow({ mode: 'open' })
   shadow.replaceChildren()
@@ -43,26 +43,45 @@ export function mount(
   // Clip fixed-position content to its own card. Leave room for native shadows
   // and enable horizontal scrolling only when author content is actually wider.
   const measure = () => target.toggleAttribute('data-folio-wide', stage.scrollWidth > stage.clientWidth + 1)
+  const readCard = cardReader(preview?.readOnly)
+  let last: Report | undefined
   let width = 0
   let resize = 0
+  let delay = 0
   let compact: boolean | undefined
   let show: () => void
-  function fitWidth() {
-    resize = 0
-    if (!preview && root && previous?.desktop && stage.clientWidth && width !== stage.clientWidth) {
-      width = stage.clientWidth
-      const next = fitDesktop(root, desktop, previous.desktop)
-      if (next !== compact) {
-        compact = next
-        show()
+  function cancelResize() {
+    if (resize) cancelAnimationFrame(resize)
+    if (delay) clearTimeout(delay)
+    resize = delay = 0
+  }
+  function fitWidth(force = false) {
+    cancelResize()
+    if (!preview && root && previous?.desktop) {
+      const current = stage.clientWidth
+      if (current && (force || width !== current)) {
+        width = current
+        const next = fitDesktop(root, desktop, previous.desktop)
+        if (next !== compact) {
+          compact = next
+          show()
+        }
       }
     }
     measure()
   }
-  const size = new ResizeObserver(() => {
-    // A horizontal scrollbar can change the enclosing Reader row's height.
-    // Coalesce both overflow and width updates outside the resize delivery.
-    if (!resize) resize = requestAnimationFrame(fitWidth)
+  const size = new ResizeObserver(([entry]) => {
+    // During a drag, CSS container rules still apply immediately. Wait for a
+    // quiet width before measuring candidate grids. Exports flush this below.
+    if (!preview && previous?.desktop && Math.round(entry.contentRect.width) !== width) {
+      if (delay) clearTimeout(delay)
+      delay = window.setTimeout(() => fitWidth(), 80)
+    }
+    if (!resize)
+      resize = requestAnimationFrame(() => {
+        resize = 0
+        measure()
+      })
   })
   size.observe(stage)
   const lifetime = new AbortController()
@@ -89,6 +108,7 @@ export function mount(
   shadow.addEventListener('submit', e => e.preventDefault(), { signal: lifetime.signal })
 
   let root: HTMLElement | null = null
+  let defaults: boolean[] = []
   let previous: CardFrame | undefined
   let active = new AbortController()
   let ready = Promise.resolve()
@@ -96,6 +116,7 @@ export function mount(
   let timer = 0
   let warnings: string[] = []
   let title = ''
+  let externalLink = false
 
   function paint(frame: CardFrame) {
     const { source, streaming, page, override, catalog } = frame
@@ -109,11 +130,16 @@ export function mount(
       active.abort()
       active = new AbortController()
       warnings = []
+      externalLink = false
       media.textContent = ''
-      const parsed = readCard(source, page, preview?.readOnly)
+      const parsed = readCard(source, page, streaming)
       title = parsed.title
       if (author.textContent !== parsed.css) author.textContent = parsed.css
       const bindCharts = drawCharts(parsed.root, preview?.collect)
+      // Before reconciliation preserves any user changes from the live stream,
+      // record the folding state a newly mounted copy would have.
+      if (!streaming && !preview)
+        defaults = Array.from(parsed.root.querySelectorAll('details'), item => item.open)
       if (root && previous?.streaming && previous.page === page && source.startsWith(previous.source)) {
         reconcile(root, parsed.root)
       } else {
@@ -128,7 +154,7 @@ export function mount(
       personalLife = new AbortController()
       personalFaces.textContent = ''
       fontReady =
-        frame.personal && !streaming
+        frame.personal && !streaming && !preview?.offline
           ? typefaces(frame.personal.css, personalFaces, runtime.call, personalLife.signal).catch(() => {
               /* The personal style specifies fallback system faces. */
             })
@@ -143,10 +169,27 @@ export function mount(
     const slug = choice === 'auto' ? autoStyle(root) : catalog?.presetSlug(choice) || choice
     const css = frame.personal?.css || catalog?.themeCss(slug) || ''
     if (theme.textContent !== css) theme.textContent = css
-    const label = frame.personal?.label || (css ? catalog!.builtins[slug].label : slug ? '未匹配风格' : '')
+    const label = frame.personal?.label || (css ? catalog!.builtins[slug].label : '')
+    cancelResize()
     width = frame.desktop && !preview ? stage.clientWidth : 0
     compact = fitDesktop(root, desktop, preview ? undefined : frame.desktop)
-    show = () => report({ theme: label, title, warnings: [...warnings], compact })
+    const themeState = frame.personal || css ? 'ready' : !slug ? 'none' : catalog ? 'unknown' : 'unavailable'
+    show = () => {
+      const prior = last
+      if (
+        prior &&
+        prior.theme === label &&
+        prior.themeState === themeState &&
+        prior.title === title &&
+        prior.compact === compact &&
+        prior.externalLink === externalLink &&
+        prior.warnings.length === warnings.length &&
+        warnings.every((name, i) => prior.warnings[i] === name)
+      )
+        return
+      last = { theme: label, themeState, title, warnings: [...warnings], compact, externalLink }
+      report(last)
+    }
     show()
     if (same || streaming) return
     const { signal } = active
@@ -161,20 +204,28 @@ export function mount(
     const colored = [...root.querySelectorAll<HTMLElement>(paletteNodes)]
     if (root.matches(paletteNodes)) colored.unshift(root)
     if (colored.length) run('预设配色', colorize(colored, signal))
-    if (mentionsFace(source)) run('本地字体', typefaces(source, media, runtime.call, signal))
-    if (hasMath(root)) run('公式', typeset(root, media, signal))
+    if (!preview?.offline && mentionsFace(source))
+      run('本地字体', typefaces(source, media, runtime.call, signal))
+    run('公式', typeset(root, media, signal))
     for (const node of root.querySelectorAll<HTMLElement>('.mermaid')) {
       if (!node.parentElement?.closest('.mermaid'))
-        run('图表', drawDiagram(node, title, signal, preview?.readOnly))
+        run(
+          '图表',
+          drawDiagram(node, title, signal, preview?.readOnly, preview?.offline).then(link => {
+            if (link && !signal.aborted && !externalLink) {
+              externalLink = true
+              show()
+            }
+          }),
+        )
     }
     ready = Promise.all(work).then(() => {
       if (signal.aborted) return
-      measure()
-      if (warnings.length) {
-        const last = previous
-        if (last && last !== frame) paint(last)
-        else show()
-      }
+      // Palette spacing, math and custom faces can change overflow at the
+      // same stage width. Re-check once after the optional resources settle.
+      if (previous?.desktop === 'auto' && (colored.length || media.textContent)) fitWidth(true)
+      else measure()
+      if (warnings.length) show()
     })
   }
 
@@ -190,6 +241,7 @@ export function mount(
         active.abort()
         root?.remove()
         root = null
+        last = undefined
         report({
           title: '',
           theme: '',
@@ -206,18 +258,21 @@ export function mount(
         if (!timer) timer = requestAnimationFrame(flush)
       } else flush()
     },
+    disclosuresChanged() {
+      if (!root) return false
+      const items = root.querySelectorAll('details')
+      if (items.length !== defaults.length) return true
+      for (let i = 0; i < items.length; i++) if (items[i].open !== defaults[i]) return true
+      return false
+    },
     async settle() {
       flush()
       await Promise.all([ready, fontReady])
-      if (resize) {
-        cancelAnimationFrame(resize)
-        fitWidth()
-      }
+      if (resize || delay || (previous?.desktop && stage.clientWidth !== width)) fitWidth()
     },
     destroy() {
       size.disconnect()
-      if (resize) cancelAnimationFrame(resize)
-      resize = 0
+      cancelResize()
       target.removeAttribute('data-folio-wide')
       lifetime.abort()
       personalLife.abort()

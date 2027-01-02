@@ -25,6 +25,59 @@
     await until(() => title() === text)
     await click(rv('keep'))
   }
+  async function textInk() {
+    const heading = () => card().querySelector('h2')
+    const original = getComputedStyle(heading()).color
+    const initial = fw('ink').value
+    for (let i = 0; i < 20; i++) await input(fw('ink'), '#1578' + (40 + i))
+    const held = getComputedStyle(heading()).color === original
+    fw('ink').dispatchEvent(new Event('change', { bubbles: true }))
+    await until(() => getComputedStyle(heading()).color === 'rgb(21, 120, 89)')
+    await click(rv('undo'))
+    const undo = getComputedStyle(heading()).color === original && fw('ink').value === initial
+    await click(rv('redo'))
+    const redo = fw('ink').value === '#157859' && getComputedStyle(heading()).color === 'rgb(21, 120, 89)'
+    await click(card().querySelector('p'))
+    const selected = fw('ink').value === initial
+    await click(heading())
+    return {
+      取色器随选区和撤销重做同步: initial === '#243558' && selected && redo && fw('ink').value === '#157859',
+      连续拖动取色器只在确认后记录一步: held && undo,
+    }
+  }
+  async function convertChart() {
+    const css = selector => getComputedStyle(card().querySelector(selector))
+    async function repaint(value) {
+      await input(rv('variant'), 'solid')
+      await input(rv('color'), value)
+      await click(rv('try'))
+      await until(() => rv('keep'))
+      await click(rv('keep'))
+    }
+    async function convert(kind) {
+      await click(fw('insert'))
+      await click(fw(kind))
+      await click(fw('apply-chart'))
+      await until(() => card().querySelector('[data-folio-' + kind + ']'))
+    }
+    await repaint('#112233')
+    await convert('bars')
+    const fill = '[data-folio-fill]'
+    const bars = css(fill).backgroundColor === 'rgb(17, 34, 51)'
+    await repaint('#224466')
+    const repainted = css(fill).backgroundColor === 'rgb(34, 68, 102)'
+    await convert('trend')
+    const path = '[data-folio-graph] > svg > path'
+    const trend = css(path).stroke === 'rgb(34, 68, 102)'
+    await repaint('#446688')
+    return {
+      趋势图切换为条形图保留颜色且可继续改色: bars && repainted,
+      条形图切回趋势图保留颜色且可继续改色:
+        trend &&
+        css(path).stroke === 'rgb(68, 102, 136)' &&
+        css('[data-folio-point]').backgroundColor === 'rgb(68, 102, 136)',
+    }
+  }
   async function moveParagraphs() {
     for (let i = 0; i < 2; i++) {
       await click(fw('insert'))
@@ -105,6 +158,7 @@
       heading.style.fontSize === '28px' &&
       heading.style.textAlign === 'center' &&
       card().style.padding === '40px'
+    const ink = await textInk()
     await click(fw('insert'))
     await click(fw('add-art'))
     const art = rv('region').selectedOptions[0].dataset.kind === 'illustration'
@@ -116,6 +170,7 @@
     await click(fw('apply-chart'))
     await until(() => card().querySelector('[data-folio-trend]'))
     const chart = rv('region').selectedOptions[0].dataset.kind === 'chart'
+    const converted = await convertChart()
     await click(fw('insert'))
     await input(fw('rows'), '月 43\n火 0\n水 19')
     const protectedDraft =
@@ -151,6 +206,8 @@
     return verdict(
       {
         ...moves.checks,
+        ...ink,
+        ...converted,
         保存重开后段落顺序与样式保持一致: moves.correct(),
         工作室从示例或空白卡开始: original === '在潮水转向以前' && rows[0]?.title === '星海纪行',
         '排版应用到选中文字，支持撤销和重做': undo && design,
@@ -208,6 +265,27 @@
   async function drafts() {
     const { switchLibrary } = await mount(await sample())
     await begin()
+    const set = Storage.prototype.setItem
+    const writes = []
+    let batched
+    try {
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.includes('.draft.')) writes.push(value)
+        return set.call(this, key, value)
+      }
+      await edit(1, 93)
+      await edit(1, 94)
+      await edit(1, 95)
+      const deferred = writes.length === 0
+      window.dispatchEvent(new Event('pagehide'))
+      const flushed = writes.length === 1 && writes[0].includes('95')
+      await edit(1, 89)
+      await edit(1, 96)
+      await until(() => writes.length >= 2)
+      batched = deferred && flushed && writes.length === 2 && writes[1].includes('96')
+    } finally {
+      Storage.prototype.setItem = set
+    }
     await edit(1, 97)
     await close()
     await begin()
@@ -217,6 +295,7 @@
     const restored = field(1).value
     await save()
     await close()
+    await __wait(350)
     const cleared = !Object.keys(sessionStorage).some(k => k.includes('.draft.'))
     await open()
     await input(rv('text'), '尚未预览的文字')
@@ -251,6 +330,7 @@
     const isolated = !pending() && title() !== '只属于当前实例'
     return verdict(
       {
+        连续输入合并草稿写入且离开页面同步暂存: batched,
         '期次可选择恢复，保存后清掉草稿':
           original === '52' && restored === '97' && cleared && records().includes('97'),
         '未预览的文字恢复至输入框，不直接套用': unfinished,

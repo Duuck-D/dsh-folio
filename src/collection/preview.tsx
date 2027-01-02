@@ -1,11 +1,14 @@
 import * as React from 'react'
+import { mountPreview } from '../client/preview.ts'
 import { workVersion } from './store.ts'
 import type { CardFrame, Surface } from '../core/ports.ts'
 import { stillFrame } from './still.ts'
 import type { ToolProps, Work } from './types.ts'
 import { Icon } from '../client/icon.tsx'
 
-export type Viewer = Pick<ToolProps, 'engine' | 'catalog' | 'read' | 'call' | 'verifyCopies'>
+export type Viewer = Pick<ToolProps, 'engine' | 'catalog' | 'read' | 'call' | 'verifyCopies'> & {
+  readPreview?: ToolProps['read']
+}
 export interface Mounted {
   host: HTMLElement
   surface: Surface
@@ -28,10 +31,7 @@ export function Preview({
   const [failure, fail] = React.useState('')
   React.useLayoutEffect(() => {
     const host = target.current!
-    const surface = engine.mount(host, { call, reply: () => false }, state => fail(state.failure || ''), {
-      readOnly: true,
-      collect: () => {},
-    })
+    const surface = mountPreview(engine, host, call, fail)
     const task = new AbortController()
     // Keep native charts and disclosure controls without hydrating remote
     // media, script diagrams, fonts or interactions. Flush the initial frame.
@@ -95,7 +95,8 @@ export function Thumbnail({ work, viewer }: { work: Work; viewer: Viewer }) {
     let active = true
     fail(false)
     set(undefined)
-    viewer.read(work).then(
+    const read = viewer.readPreview ?? viewer.read
+    read(work).then(
       value => {
         if (active) set(value)
       },
@@ -106,7 +107,7 @@ export function Thumbnail({ work, viewer }: { work: Work; viewer: Viewer }) {
     return () => {
       active = false
     }
-  }, [visible, viewer.read, work.id, version])
+  }, [visible, viewer.readPreview, viewer.read, work.id, version])
   return (
     <div className="fl-thumb" ref={host} aria-hidden="true">
       {visible && frame ? (

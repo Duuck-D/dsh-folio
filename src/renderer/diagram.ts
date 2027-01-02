@@ -1,5 +1,5 @@
 import { download, nameFor } from '../core/tasks.ts'
-import { cleanDiagram } from './parse.ts'
+import { cleanDiagram, isolatedCss, remote, secureLinks } from './parse.ts'
 import { diagrams } from './resources.ts'
 
 let serial = 0
@@ -57,7 +57,30 @@ function controls(svg: SVGSVGElement, view: HTMLElement, title: string) {
   return bar
 }
 
-export async function drawDiagram(target: HTMLElement, title: string, signal: AbortSignal, readOnly = false) {
+// Mermaid emits a new SVG after staticCard has filtered the author markup.
+// Inspect it while detached, retaining local paint servers and marker references.
+function offlineDiagram(svg: SVGSVGElement) {
+  for (const style of svg.querySelectorAll('style'))
+    style.textContent = isolatedCss(style.textContent || '', false, true).replace(/<\/style/gi, '\\3c /style')
+  for (const node of [svg, ...svg.querySelectorAll('*')]) {
+    for (const attr of [...node.attributes]) {
+      if (
+        /^(?:src|srcset|poster|background|target|ping|data-folio-reply)$/i.test(attr.name) ||
+        (attr.localName === 'href' && !/^#[\w.-]+$/.test(attr.value)) ||
+        remote(attr.value)
+      )
+        node.removeAttributeNode(attr)
+    }
+  }
+}
+
+export async function drawDiagram(
+  target: HTMLElement,
+  title: string,
+  signal: AbortSignal,
+  readOnly = false,
+  offline = false,
+) {
   const text = target.textContent?.trim()
   if (!text) return
   const api = await diagrams()
@@ -68,6 +91,8 @@ export async function drawDiagram(target: HTMLElement, title: string, signal: Ab
   const fragment = cleanDiagram(html)
   const svg = fragment?.querySelector('svg')
   if (!svg) throw new Error('图表为空')
+  const external = secureLinks(svg, readOnly)
+  if (offline) offlineDiagram(svg)
   const view = document.createElement('div')
   view.className = 'vcp-mermaid-view'
   view.tabIndex = 0
@@ -76,4 +101,5 @@ export async function drawDiagram(target: HTMLElement, title: string, signal: Ab
   target.dataset.folioDiagram = ''
   target.replaceChildren(view)
   if (!readOnly) target.append(controls(svg, view, title))
+  return external
 }

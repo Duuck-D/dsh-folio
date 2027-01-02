@@ -1,5 +1,6 @@
 import { once, vendor } from '../core/tasks.ts'
-import { detectFaces, localFace, useFaces } from '../core/typefaces.ts'
+import { detectFaces, localFace } from '../core/typefaces.ts'
+import { useFaces } from '../client/use-faces.ts'
 import type { Call, Inventory } from '../core/model.ts'
 
 interface Palette {
@@ -8,27 +9,89 @@ interface Palette {
 export const diagrams = once<typeof import('../media/diagrams.ts')>(
   retry => import(vendor('folio-diagrams.js', retry)),
 )
-const math = once<typeof import('../media/math.ts')>(async retry => {
-  const module = (await import(vendor('folio-math.js', retry))) as typeof import('../media/math.ts')
+const math = once<typeof import('../media/math.ts')>(retry => import(vendor('folio-math.js', retry)))
+
+// A closing dollar cannot open the next price. For numeric starts, reject
+// prose and currency suffixes so "$19，折后$x$" still renders the final x.
+function inline(body: string, after: string) {
+  if (!body || /^\s|\s$|[\r\n]/.test(body) || /\d/.test(after)) return false
+  if (!/^[+-]?(?:\d|\.\d)/.test(body)) return true
+  if (/[\p{Script=Han}，。、；：]/u.test(body)) return false
+  return /^[+-]?\d+(?:\.\d+)?[a-z]?$/.test(body) || /[+=*/^\\_()<>-]/.test(body)
+}
+
+// Keep explicit delimiters and their contents intact. Only unambiguous
+// single-dollar pairs are translated to the inline delimiter KaTeX accepts.
+function formulas(text: string) {
+  const markers = /\$\$?|\\(?:(?:begin|end)\{(?:align|equation|gather)\*?\}|.)/g
+  let close = ''
+  let found = false
+  let open = -1
+  let cursor = 0
+  let source = ''
+  for (const { 0: token, index } of text.matchAll(markers)) {
+    if (close) {
+      if (token === close) {
+        close = ''
+        found = true
+      }
+      continue
+    }
+    if (token === '$') {
+      if (open >= 0) {
+        const body = text.slice(open + 1, index)
+        if (inline(body, text.charAt(index + 1))) {
+          source += text.slice(cursor, open) + '\\(' + body + '\\)'
+          cursor = index + 1
+          open = -1
+          continue
+        }
+      }
+      open = index
+    } else {
+      if (token === '$$') close = '$$'
+      else if (token === '\\(') close = '\\)'
+      else if (token === '\\[') close = '\\]'
+      else if (token.startsWith('\\begin{')) close = token.replace('begin', 'end')
+      if (close) open = -1
+    }
+  }
+  return cursor ? source + text.slice(cursor) : found ? text : ''
+}
+
+const ignored = 'svg,math,script,noscript,style,textarea,pre,code,option,.mermaid,.katex'
+
+export async function typeset(root: HTMLElement, style: HTMLStyleElement, signal: AbortSignal) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const pending = document.createElement('div')
+  const entries = new Map<Text, HTMLElement>()
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node as Text
+    if (!/[$\\]/.test(text.data) || text.parentElement?.closest(ignored)) continue
+    const source = formulas(text.data)
+    if (!source) continue
+    const part = document.createElement('span')
+    part.textContent = source
+    pending.append(part)
+    entries.set(text, part)
+  }
+  if (!entries.size) return
+  const { render, styles } = await math()
+  if (signal.aborted) return
+  // Render detached text only. An unmatched delimiter or a failed parse
+  // must not change the card or add the complete font set to its export.
+  render(pending)
+  if (!pending.querySelector('.katex')) return
   if (!document.querySelector('style[data-folio-math]')) {
     const node = document.createElement('style')
     node.dataset.folioMath = ''
-    node.textContent = module.styles.match(/@font-face\s*\{[^}]*\}/g)?.join('\n') || ''
+    node.textContent = styles.match(/@font-face\s*\{[^}]*\}/g)?.join('\n') || ''
     document.head.append(node)
   }
-  return module
-})
-
-export function hasMath(root: HTMLElement) {
-  return /\$\$[\s\S]+?\$\$|\$[^\s$][^$\n]*?\$|\\\(|\\\[|\\begin\{(?:align|equation|gather)/.test(
-    root.textContent || '',
-  )
-}
-export async function typeset(root: HTMLElement, style: HTMLStyleElement, signal: AbortSignal) {
-  const { render, styles } = await math()
-  if (signal.aborted) return
   style.textContent += styles
-  render(root)
+  for (const [text, part] of entries) {
+    if (part.querySelector('.katex')) text.replaceWith(...part.childNodes)
+  }
 }
 
 const palette = once<Palette>(async retry => (await import(vendor('VCPColorEngine.js', retry))).default)

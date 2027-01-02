@@ -4,7 +4,7 @@ import { mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { macHeadless, windowsBrowser, windowsBrowserPaths, withChrome, withPage } from './browser/chrome.mjs'
-import { freshOrigin, server } from './browser/serve.mjs'
+import { createFixture, freshOrigin, server } from './browser/serve.mjs'
 
 test('浏览器场景使用不同端口，跳过 Fetch 禁止的端口并保留其他错误', async t => {
   t.after(() => {
@@ -29,6 +29,28 @@ test('浏览器场景使用不同端口，跳过 Fetch 禁止的端口并保留�
   fail = true
   await assert.rejects(freshOrigin(), error => error === failure)
   assert.equal(server.listening, false)
+})
+
+test('并发浏览器隔离故障、请求与端口，轮换一边不会中断另一边', async t => {
+  const a = createFixture()
+  const b = createFixture()
+  t.after(() => Promise.all([a.close(), b.close()]))
+  const [left, right] = await Promise.all([a.freshOrigin(), b.freshOrigin()])
+  assert.notEqual(left, right)
+  const render = '/dsh-folio/vendor/folio-render.js'
+  const get = async url => {
+    const response = await fetch(url)
+    await response.arrayBuffer()
+    return response.status
+  }
+  assert.equal(await get(left + '/__fail-engine-once'), 204)
+  assert.equal(await get(right + render), 200)
+  assert.equal(await get(left + render), 503)
+  assert.equal(await get(left + '/__fail-engine-once'), 204)
+  const next = await a.freshOrigin()
+  assert.notEqual(next, left)
+  assert.equal(await get(next + render), 200)
+  assert.equal(await get(right + render), 200)
 })
 
 test('Windows AMD64 和 ARM64 探测系统及用户级浏览器，支持非系统盘、空格及中文路径', () => {
@@ -72,7 +94,11 @@ test('真实无界面浏览器在含中文及空格的临时目录运行，场�
     withChrome(async cdp => {
       assert.match(cdp, /^http:\/\/127\.0\.0\.1:\d+$/)
       assert.match((await readdir(root))[0], /^vcp-browser-/)
-      await withPage(cdp, async ({ evaluate }) => {
+      await withPage(cdp, async ({ evaluate, navigate }) => {
+        for (const title of ['first', 'second']) {
+          await navigate('data:text/html,<title>' + title + '</title>')
+          assert.equal(await evaluate('document.title'), title)
+        }
         assert.equal(await evaluate('devicePixelRatio'), 1)
         throw failure
       })

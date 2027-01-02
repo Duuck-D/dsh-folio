@@ -1,23 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { draftOf } from './styles.ts'
-import { Problem, fail, validFilename } from './files.ts'
-import { record, type Draft } from '../core/model.ts'
-
-type Provider = string | { id: string }
-export interface Route {
-  provider: string
-  model: string
-  reasoningEffort?: string
-}
-interface ModelStream {
-  stream(input: Record<string, unknown>): AsyncIterable<unknown>
-}
-export interface Llm extends ModelStream {
-  listProviders?(): Promise<Provider[]>
-  listConfigurableProviders?(): Promise<Provider[]>
-  listModels(provider: string): Promise<Provider[]>
-  prepareCall?(route: Route, signal: AbortSignal): Promise<ModelStream & { config: Record<string, unknown> }>
-}
+import { fail, validFilename } from './files.ts'
+import { record } from '../core/model.ts'
+import { completedText, modelJobs, textStream, type Llm } from './generation.ts'
 
 const instruction = [
   '根据给定的视觉风格要求输出一个 JSON 对象。字段为 name、slug、scene、tags、desc、colors、appearance。',
@@ -25,12 +10,14 @@ const instruction = [
   'appearance 含 face（sans、serif、mono）、size（16 至 36）、padding（8 至 40）、radius（0 至 32）、shadow（none、edge、soft、hard）。',
 ].join('\n')
 
-function id(x: Provider | undefined) {
+function id(x: string | { id: string } | undefined) {
   return typeof x === 'string' ? x : x?.id
 }
-async function routeFor(llm: Llm) {
+async function routeFor(llm: Llm, signal: AbortSignal) {
   const available = await llm.listProviders?.()
+  signal.throwIfAborted()
   for (const entry of available?.length ? available : ((await llm.listConfigurableProviders?.()) ?? [])) {
+    signal.throwIfAborted()
     const provider = id(entry)
     if (!provider) continue
     try {
@@ -71,71 +58,44 @@ function parseReply(text: string) {
   fail('parse-error', '模型没有返回可用的风格数据')
 }
 
-async function collect(source: AsyncIterable<unknown>) {
-  const blocks = new Map<number, string>()
-  let total = 0
-  for await (const event of source) {
-    const e = record(event)
-    if (e.type === 'finish') {
-      if (['error', 'aborted'].includes(String(record(e.reason).kind ?? e.reason)))
-        fail('llm-error', '模型请求中断')
-      break
-    }
-    const key = typeof e.index === 'number' ? e.index : 0
-    const block = record(e.block)
-    if (e.type === 'block-end' && block.type === 'text' && typeof block.text === 'string') {
-      blocks.set(key, block.text)
-      total += block.text.length
-    } else if ((!e.type || e.type === 'text-delta') && typeof e.text === 'string') {
-      blocks.set(key, (blocks.get(key) || '') + e.text)
-      total += e.text.length
-    }
-    if (total > 256_000) fail('parse-error', '风格草稿过长')
-  }
-  return parseReply([...blocks.values()].join(''))
+// Older editors did not send a request ID. They still support disconnection
+// and timeout, while newer editors can also stop across non-abortable RPCs.
+function requestKey(value: unknown) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{32}$/.test(value)) fail('bad-request', '风格草稿请求无效')
+  return value
 }
 
-// An explicit editor action creates one self-contained request. Do not use
-// conversation history or serialize paths, provider errors or reasoning blocks.
-export async function generate(
-  llm: Llm | undefined,
-  idea: unknown,
-  aliases: Record<string, string>,
+export function draftsFor(
+  model: () => Llm | undefined,
+  fonts: () => Promise<Record<string, string>>,
   disposal: AbortSignal,
-): Promise<Draft> {
-  if (typeof idea !== 'string' || !idea.trim() || idea.length > 8000)
-    fail('bad-request', '请填写不超过 8000 字的想法')
-  if (!llm) fail('unavailable', '请在 DSH 启用模型服务')
-  try {
-    const signal = AbortSignal.any([disposal, AbortSignal.timeout(90_000)])
-    const route = await routeFor(llm)
-    const prepared = await llm.prepareCall?.(route, signal)
-    const messages = [
-      {
-        id: randomUUID(),
-        role: 'user',
-        content: [{ type: 'text', text: idea.trim() }],
-        source: { kind: __FOLIO_ID__ },
-      },
-    ]
-    const stream = (prepared || llm).stream({
-      ...(prepared?.config || route),
-      system: instruction,
-      signal,
-      messages,
-    })
-    const draft = draftOf(await collect(stream))
-    for (const names of Object.values(draft.fonts)) {
-      const ok = names.filter(alias => Object.hasOwn(aliases, alias))
-      names.splice(0, names.length, ...ok)
-    }
-    if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(draft.slug) || !validFilename(draft.slug)) draft.slug = ''
-    return draft
-  } catch (e) {
-    if (e instanceof Problem) throw e
-    fail(
-      'llm-error',
-      e instanceof Error && e.name === 'TimeoutError' ? '模型请求超时' : '生成风格失败，请检查模型配置',
-    )
+) {
+  const jobs = modelJobs(disposal, '已停止生成草稿。', '生成风格失败，请检查模型配置')
+  function cancel(p: Record<string, unknown>) {
+    return jobs.cancel(requestKey(p.requestId))
   }
+
+  function generate(p: Record<string, unknown>, transport: AbortSignal) {
+    const { idea, requestId } = p
+    if (typeof idea !== 'string' || !idea.trim() || idea.length > 8000)
+      fail('bad-request', '请填写不超过 8000 字的想法')
+    const key = requestId === undefined ? randomUUID() : requestKey(requestId)
+    return jobs.run(key, transport, async signal => {
+      const llm = model()
+      if (!llm) fail('unavailable', '请在 DSH 启用模型服务')
+      const route = await routeFor(llm, signal)
+      signal.throwIfAborted()
+      const prepared = await llm.prepareCall?.({ ...route }, signal)
+      const stream = textStream(llm, route, prepared, signal, instruction, idea.trim())
+      const draft = draftOf(parseReply(await completedText(stream, signal, 'draft')))
+      const aliases = await fonts()
+      for (const names of Object.values(draft.fonts)) {
+        const ok = names.filter(alias => Object.hasOwn(aliases, alias))
+        names.splice(0, names.length, ...ok)
+      }
+      if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(draft.slug) || !validFilename(draft.slug)) draft.slug = ''
+      return draft
+    })
+  }
+  return { generate, cancel, stop: jobs.stop }
 }

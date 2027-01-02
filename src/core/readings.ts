@@ -78,7 +78,8 @@ export function readings(series: Series) {
       '，' +
       amount(number(peak), unit)
   result['max-note'] =
-    lead + (leaders.length === 1 && leaders[0].previous != null ? '，' + movement(delta(leaders[0]), unit) : '')
+    lead +
+    (leaders.length === 1 && leaders[0]?.previous != null ? '，' + movement(delta(leaders[0]), unit) : '')
   if (overflow) {
     result['largest-change-label'] = '—'
     result['largest-change'] = '单项变化超出计算范围'
@@ -92,11 +93,11 @@ export function readings(series: Series) {
       ? (partial || '各项') + '均持平'
       : (partial ? '可比项中，' : '') +
         names(movers) +
-        (movers.length > 1 ? '变化幅度并列最大' : '变化最大，' + movement(delta(movers[0]), unit))
+        (movers.length > 1 ? '变化幅度并列最大' : '变化最大，' + movement(delta(movers[0]!), unit))
   const same = leaders.length === movers.length && leaders.every((row, i) => row === movers[i])
   result.highlights = result['max-note']
   if (pairs.length && valid.length > 1) {
-    if (!largest && leaders.length === 1 && leaders[0].previous != null) {
+    if (!largest && leaders.length === 1 && leaders[0]?.previous != null) {
       result.highlights = lead + '。' + result['largest-change']
     } else if (largest > 0 && same) {
       result.highlights +=

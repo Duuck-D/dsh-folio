@@ -71,7 +71,8 @@ const blocked = [
   'data-folio-linked',
 ]
 
-function secureLinks(container: Element) {
+export function secureLinks(container: Element, readOnly: boolean) {
+  let external = false
   for (const frame of container.querySelectorAll('iframe')) {
     const source = frame.getAttribute('src') || ''
     if (!/^https?:\/\/[^\s/]/i.test(source)) {
@@ -85,11 +86,12 @@ function secureLinks(container: Element) {
   for (const link of container.querySelectorAll('a,area')) {
     const href = link.getAttribute('href') || link.getAttribute('xlink:href') || ''
     link.removeAttribute('xlink:href')
-    if (!/^(?:https?:\/\/|mailto:|tel:|#)/i.test(href)) {
+    if (readOnly || !/^(?:https?:\/\/|mailto:|tel:|#)/i.test(href)) {
       link.removeAttribute('href')
       link.removeAttribute('target')
       continue
     }
+    if (/^https?:\/\//i.test(href)) external = true
     link.setAttribute('href', href)
     link.setAttribute('target', '_blank')
     link.setAttribute('rel', 'noopener noreferrer')
@@ -102,6 +104,7 @@ function secureLinks(container: Element) {
     if (['file', 'image', 'password'].includes(input.type)) input.disabled = true
     input.autocomplete = 'off'
   }
+  return external
 }
 
 function remapPage(selector: string) {
@@ -113,37 +116,105 @@ function remapPage(selector: string) {
   )
 }
 
-function isolatedCss(css: string, page: boolean, reusable = false, material?: HTMLElement) {
+// CSSOM serializes literal colons and ampersands in identifiers as escapes.
+// Transform only selector tokens, never strings, attributes or escaped class names.
+const selectorTokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|:root(?![\w-])|&/gi
+
+function hiddenSelector(rule: CSSRule): string {
+  const selectors: string[] = []
+  for (let current: CSSRule | null = rule; current; current = current.parentRule) {
+    if (current instanceof CSSStyleRule) selectors.push(current.selectorText)
+    else if (typeof CSSNestedDeclarations !== 'undefined' && current instanceof CSSNestedDeclarations) continue
+    // A layer has no visibility condition. A responsive or starting style
+    // can be hidden in one viewport or animation frame and visible in another.
+    else if (!(typeof CSSLayerBlockRule !== 'undefined' && current instanceof CSSLayerBlockRule)) return ''
+  }
+  let selector = selectors.pop() || ''
+  while (selectors.length) {
+    // Native nesting serializes implicit descendant combinators with & too.
+    // Bound expansion for repeated & in deeply nested selectors.
+    const parent = ':is(' + selector + ')'
+    const child = selectors.pop()!
+    let length = child.length
+    selector = child.replace(selectorTokens, token => {
+      if (token !== '&') return token
+      length += parent.length
+      if (length > 65536) throw Error('嵌套样式过长，无法检查隐藏内容。')
+      return parent
+    })
+  }
+  return selector
+}
+
+export function isolatedCss(css: string, page: boolean, reusable = false, material?: HTMLElement) {
   if (!css.trim()) return ''
-  // CSSOM closes unfinished blocks in streamed CSS. Do not concatenate raw CSS
-  // into @scope or a document without parsing it first.
+  // CSSOM closes unfinished blocks in streamed CSS. Preserve its serialization
+  // of selectors and groups, filtering the declarations separately at every depth.
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(css)
-  const print = (rules: CSSRuleList): string =>
-    Array.from(rules, rule => {
-      if (rule instanceof CSSStyleRule) {
-        if (page) rule.selectorText = remapPage(rule.selectorText)
-        // A static class can conceal a private data panel just like inline
-        // display:none. Ignore responsive branches whose visibility depends
-        // on the viewport. Never attach the card to measure computed styles.
-        if (material && !rule.parentRule && hiddenStyle(rule.style)) {
-          try {
-            if (material.matches(rule.selectorText)) material.replaceChildren()
-            else for (const el of material.querySelectorAll(rule.selectorText)) el.remove()
-          } catch {
-            // Shadow-only and relative selectors may be invalid in a DOM query.
-          }
+  const hidden = new Set<Element>()
+  function declarations(rule: CSSStyleRule | CSSNestedDeclarations) {
+    const style = rule.style
+    if (material && hiddenStyle(style)) {
+      const selector = hiddenSelector(rule)
+      if (selector) {
+        try {
+          if (material.matches(selector)) hidden.add(material)
+          else for (const el of material.querySelectorAll(selector)) hidden.add(el)
+        } catch {
+          // Shadow-only selectors may be invalid in a detached DOM query.
         }
-        return reusable && remote(rule.cssText) ? '' : rule.cssText
       }
-      if (rule instanceof CSSKeyframesRule) return reusable && remote(rule.cssText) ? '' : rule.cssText
-      if (rule instanceof CSSMediaRule || rule instanceof CSSSupportsRule || rule instanceof CSSContainerRule) {
-        const header = rule.cssText.slice(0, rule.cssText.indexOf('{'))
-        return header + '{' + print(rule.cssRules) + '}'
+    }
+    if (reusable && remote(style.cssText)) {
+      for (const name of Array.from(style)) {
+        if (remote(name) || remote(style.getPropertyValue(name))) style.removeProperty(name)
       }
-      return ''
-    }).join('\n')
-  const body = print(sheet.cssRules)
+      if (remote(style.cssText)) style.cssText = ''
+    }
+  }
+  function keep(rule: CSSRule): boolean {
+    if (rule instanceof CSSStyleRule) {
+      const selector = rule.selectorText
+      const mapped = page
+        ? remapPage(selector)
+        : selector.replace(selectorTokens, token => (token.toLowerCase() === ':root' ? '#vcp-root' : token))
+      if (mapped !== selector) rule.selectorText = mapped
+      declarations(rule)
+      if (rule.cssRules?.length) filter(rule)
+      return true
+    }
+    if (typeof CSSNestedDeclarations !== 'undefined' && rule instanceof CSSNestedDeclarations) {
+      declarations(rule)
+      return true
+    }
+    if (rule instanceof CSSKeyframesRule) return !reusable || !remote(rule.cssText)
+    if (typeof CSSLayerStatementRule !== 'undefined' && rule instanceof CSSLayerStatementRule) return true
+    if (rule instanceof CSSMediaRule || rule instanceof CSSSupportsRule || rule instanceof CSSContainerRule) {
+      if (reusable && remote(rule.conditionText)) return false
+      filter(rule)
+      return true
+    }
+    if (
+      (typeof CSSLayerBlockRule !== 'undefined' && rule instanceof CSSLayerBlockRule) ||
+      (typeof CSSStartingStyleRule !== 'undefined' && rule instanceof CSSStartingStyleRule)
+    ) {
+      filter(rule)
+      return true
+    }
+    return false
+  }
+  function filter(parent: CSSStyleSheet | CSSGroupingRule) {
+    const rules = parent.cssRules
+    for (let i = rules.length - 1; i >= 0; i--) if (!keep(rules[i])) parent.deleteRule(i)
+  }
+  filter(sheet)
+  // Resolve all positional selectors against the same detached tree.
+  for (const el of hidden) {
+    if (el === material) el.replaceChildren()
+    else el.remove()
+  }
+  const body = Array.from(sheet.cssRules, rule => rule.cssText).join('\n')
   return !reusable && typeof CSSScopeRule !== 'undefined' ? '@scope ([data-folio-stage]){' + body + '}' : body
 }
 
@@ -173,7 +244,7 @@ function parse(source: string, page: boolean, readOnly: boolean, bind = true) {
     root.id = 'vcp-root'
     root.append(...body.childNodes)
   }
-  secureLinks(root)
+  secureLinks(root, readOnly)
   const controls =
     readOnly &&
     !!root.querySelector(
@@ -185,7 +256,6 @@ function parse(source: string, page: boolean, readOnly: boolean, bind = true) {
     root.removeAttribute('data-folio-reply')
     for (const el of root.querySelectorAll('iframe,video,audio')) el.remove()
     for (const el of root.querySelectorAll('[data-folio-reply]')) el.removeAttribute('data-folio-reply')
-    for (const el of root.querySelectorAll('a,area')) el.removeAttribute('href')
     for (const el of root.querySelectorAll('button,input,textarea,select')) el.setAttribute('disabled', '')
   }
   for (const n of root.querySelectorAll('[id="vcp-root"]')) n.removeAttribute('id')
@@ -206,17 +276,25 @@ function parse(source: string, page: boolean, readOnly: boolean, bind = true) {
   }
 }
 
-export function readCard(source: string, page: boolean, readOnly = false) {
-  const { root, title, sheets } = parse(source, page, readOnly)
-  return { root, title, css: isolatedCss(sheets.join('\n'), page) }
+// Only reuse the previous streamed stylesheet on this surface. Always sanitize
+// the complete source first. Static snapshots have their own stricter filter.
+export function cardReader(readOnly = false) {
+  let last: { input: string; page: boolean; css: string } | undefined
+  return (source: string, page: boolean, streaming: boolean) => {
+    const { root, title, sheets } = parse(source, page, readOnly)
+    const input = sheets.join('\n')
+    const css = last?.input === input && last.page === page ? last.css : isolatedCss(input, page)
+    last = streaming && input ? { input, page, css } : undefined
+    return { root, title, css }
+  }
 }
 
 // Detached author markup only. Never clone a live shadow tree, its temporary
 // form values, generated chart geometry, or a running sandbox. Reparse again
 // on display/export so a record in browser storage is never trusted as DOM.
-function remote(value: string) {
+export function remote(value: string) {
   const local = value.replace(/url\(\s*(['"]?)#[\w.-]+\1\s*\)/gi, '')
-  return /url\s*\(|image-set\s*\(|image\s*\(|\\|\/\*/i.test(local)
+  return /url\s*\(|image-set\s*\(|image\s*\(|src\s*\(|\\|\/\*/i.test(local)
 }
 
 function hiddenStyle(style?: CSSStyleDeclaration) {

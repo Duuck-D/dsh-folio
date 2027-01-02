@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { requestRevision, revisionWork } from '../lib/core.js'
+import { requestRevision, revisionWork, validateRegion, validateSuggestion } from '../lib/core.js'
 
 const id = { libraryId: 'a'.repeat(64), sessionId: 'selected', requestId: '1'.repeat(32) }
 const region = Object.freeze({ kind: 'title', text: '远方来信' })
@@ -77,6 +77,42 @@ test('生成建议前后校验授权，只携带选区和要求，成功后解�
   ])
   assert.equal(calls[1][2], job.signal)
   assert.notEqual(calls[1][1].region, region)
+})
+
+test('局部改写可选中和返回普通英文数据字段，仍拒绝代码、样式与资源', () => {
+  for (const kind of ['title', 'text']) {
+    const original = { kind, text: '摘要' }
+    for (const text of [
+      'Data: 2026 Q1',
+      'Background: ...',
+      'Background: 海岛调研',
+      'Position: Lead',
+      'Online = 98%',
+      'Onsite = 12 人',
+    ]) {
+      const field = { kind, text }
+      assert.deepEqual(validateRegion(field), field)
+      assert.deepEqual(validateSuggestion(original, field), field)
+    }
+    for (const text of [
+      'data:image/png;base64,AAAA',
+      'data:,abc',
+      'data:;base64,AAAA',
+      'style="color:red"',
+      'onclick=alert(1)',
+      'onload = 98%',
+      'Online = alert(1)',
+      'color: red',
+      'position: fixed',
+      'display:none',
+      'background: #fff',
+      'background: url(https://invalid.example)',
+      'transform: scale(2)',
+    ]) {
+      assert.throws(() => validateRegion({ kind, text }), /格式/, text)
+      assert.throws(() => validateSuggestion(original, { kind, text }), /格式/, text)
+    }
+  }
 })
 
 test('空、过长、伪造选区和预先取消都不接触模型', async () => {

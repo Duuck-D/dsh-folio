@@ -73,11 +73,15 @@ function heading(
   limit: number,
   serif = false,
 ) {
+  const glyphs =
+    typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter('zh').segment(value), part => part.segment)
+      : Array.from(value)
   let rows: string[]
   do {
     ctx.font = '650 ' + size + 'px ' + (serif ? 'Charter, "Songti SC", SimSun, serif' : family)
     rows = ['']
-    for (const glyph of value) {
+    for (const glyph of glyphs) {
       const row = rows.length - 1
       if (rows[row] && ctx.measureText(rows[row] + glyph).width > width) rows.push(glyph)
       else rows[row] += glyph
@@ -106,11 +110,29 @@ export async function albumPdf(book: Book, pictures: Pictures, signal: AbortSign
       // everything to an unreadable thumbnail in a single A4 rectangle.
       const height = Math.max(paperHeight, Math.ceil(200 + cardHeight))
       if (height > 17000) throw Error('有作品过长，请改用离线 HTML。')
-      const scale = Math.min(2, 8192 / height)
-      surface.width = Math.round(pageWidth * scale)
-      surface.height = Math.round(height * scale)
-      const ctx = surface.getContext('2d', { alpha: false })
-      if (!ctx) throw Error('浏览器无法生成 PDF 页面。')
+      // A narrow, long chapter can retain a readable raster without breaking
+      // page numbering. Bound both the long edge and total pixel count.
+      const scale = Math.min(2, 16384 / height, Math.sqrt(16_000_000 / (pageWidth * height)))
+      function prepare(density: number) {
+        surface.width = Math.floor(pageWidth * density)
+        surface.height = Math.floor(height * density)
+        const ctx = surface.getContext('2d', { alpha: false })
+        if (!ctx) throw Error('浏览器无法生成 PDF 页面。')
+        if (surface.height > 8192) {
+          // Some engines report a context for an unsupported canvas size.
+          ctx.fillStyle = '#fff'
+          ctx.fillRect(0, surface.height - 1, 1, 1)
+          if (ctx.getImageData(0, surface.height - 1, 1, 1).data[0] !== 255) throw Error('页面超出绘图范围。')
+        }
+        return ctx
+      }
+      let ctx: CanvasRenderingContext2D
+      try {
+        ctx = prepare(scale)
+      } catch (error) {
+        if (height * scale <= 8192) throw error
+        ctx = prepare(8192 / height)
+      }
       const links: Jump[] = []
       ctx.scale(surface.width / pageWidth, surface.height / height)
       ctx.textBaseline = 'top'

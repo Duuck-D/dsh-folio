@@ -36,7 +36,34 @@ export function useAutosave<T>(
   const [pending, offer] = React.useState(() => load(key))
   const [status, report] = React.useState('')
   const last = React.useRef('')
+  const saved = React.useRef(false)
+  const queued = React.useRef<{ key: string; value: T }>()
+  const timer = React.useRef(0)
+  const cancel = React.useCallback(() => {
+    clearTimeout(timer.current)
+    queued.current = undefined
+  }, [])
+  const flush = React.useCallback(
+    (announce = true) => {
+      const job = queued.current
+      cancel()
+      if (!job || saved.current) return
+      try {
+        const encoded = JSON.stringify(job.value)
+        if (encoded.length > limit) throw Error()
+        if (encoded !== last.current) {
+          sessionStorage.setItem(job.key, encoded)
+          last.current = encoded
+        }
+        if (announce) report('草稿暂存在本标签页')
+      } catch {
+        if (announce) report('最新修改未能暂存，请及时保存。')
+      }
+    },
+    [cancel],
+  )
   const discard = React.useCallback(() => {
+    cancel()
     if (!key) return
     try {
       sessionStorage.removeItem(key)
@@ -46,35 +73,50 @@ export function useAutosave<T>(
     } catch {
       report('浏览器未能清除临时草稿。')
     }
-  }, [key])
+  }, [key, cancel])
   // A successful save can update unrelated UI before the editor unmounts.
-  const saved = React.useRef(false)
   function clear() {
+    cancel()
     saved.current = true
     // A new work can be saved without ever accepting an older draft.
     if (!pending) discard()
   }
+  // The lifetime of this listener is independent of keystrokes. A pending
+  // write always belongs to the original instance, session and editor.
   React.useLayoutEffect(() => {
+    if (!key || signal.aborted) return
+    const hide = () => flush()
+    const visibility = () => {
+      if (document.hidden) hide()
+    }
+    const stop = () => flush(false)
+    window.addEventListener('pagehide', hide)
+    document.addEventListener('visibilitychange', visibility)
+    signal.addEventListener('abort', stop, { once: true })
+    return () => {
+      window.removeEventListener('pagehide', hide)
+      document.removeEventListener('visibilitychange', visibility)
+      signal.removeEventListener('abort', stop)
+      stop()
+    }
+  }, [key, signal, flush])
+  React.useLayoutEffect(() => {
+    cancel()
     if (!key || pending || signal.aborted || saved.current) return
     if (!dirty) {
       if (last.current) discard()
+      else report('')
       return
     }
-    try {
-      const encoded = JSON.stringify(value)
-      if (encoded === last.current) return
-      if (encoded.length > limit) throw Error()
-      sessionStorage.setItem(key, encoded)
-      last.current = encoded
-      report('草稿暂存在本标签页')
-    } catch {
-      report('最新修改未能暂存，请及时保存。')
-    }
-  }, [key, pending, value, dirty, signal, discard])
+    queued.current = { key, value }
+    report('修改待暂存')
+    timer.current = window.setTimeout(flush, 300)
+  }, [key, pending, value, dirty, signal, discard, cancel, flush])
   function resume() {
     if (!key || signal.aborted) return
     try {
       if (restore(JSON.parse(pending))) {
+        last.current = pending
         offer('')
         report('')
         return

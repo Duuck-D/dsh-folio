@@ -23,10 +23,10 @@ test('自由设计优先传达阅读目标和美学基准，保留显式兜底�
   const free=styleGuide(null)
   assert.equal(choiceKeys.length,19)
   assert(free.length<900)
-  for (const word of ['自由设计','阅读顺序','留白','总数','用户当次','阅读任务','同一作品','默认省略 data-vcp-style',
+  for (const word of ['自由设计','阅读顺序','留白','总数','按阅读任务自由组织版式','标题20–28px','数字28–36px','内边距12–20px','同一作品','默认省略 data-vcp-style',
     '#vcp-root','@container folio-card','4.5:1','键盘','窄屏','减少动效','不编造','缺值','19 套风格仅供参考和兜底',
     'data-vcp-style="auto"','data-folio-bars','data-folio-trend','data-folio-metric','data-folio-aggregate="sum"',
-    'data-folio-bind="sum"','highlights','data-folio-for']) assert(free.includes(word),word)
+    'data-folio-bind="sum"','data-previous','highlights','data-folio-for']) assert(free.includes(word),word)
   assert(free.indexOf('阅读顺序')<free.indexOf('配色'))
   assert(free.indexOf('默认省略')<free.indexOf('data-vcp-style="auto"'))
   assert.doesNotMatch(free,/从下表|选择一个|主风格|自动选择|→|\.md|FolioLocal-|-Subset|data-vcp-grid|data-vcp-kicker|<h2/i)

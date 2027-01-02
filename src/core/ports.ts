@@ -16,15 +16,18 @@ export interface Runtime {
 }
 export interface Surface {
   update(frame: CardFrame): void
+  disclosuresChanged(): boolean
   settle(): Promise<void>
   destroy(): void
 }
 export interface Report {
   theme: string
+  themeState?: 'ready' | 'unknown' | 'unavailable' | 'none'
   title: string
   warnings: string[]
   failure?: string
   compact?: boolean
+  externalLink?: boolean
 }
 export type ReportView = (result: Report) => void
 export type RenderModule = typeof import('../renderer/index.ts')

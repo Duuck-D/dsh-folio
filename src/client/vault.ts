@@ -84,6 +84,11 @@ export async function vaultRead(
     const result = await call('vault-read', { ...expected, request: part }, signal)
     checkIdentity(access, expected, signal)
     checkRead(part, result)
+    if (part.op === 'revision' && result.domains) {
+      const { works, templates, editions, stars } = result.domains
+      if (![works, templates, editions, stars].every(n => validRevision(n) && n <= result.revision))
+        return { revision: result.revision, entries: result.entries }
+    }
     return result
   }
   if (request.op !== 'get' || request.keys.length <= keysPerRead) return read(request)
@@ -111,12 +116,17 @@ function channel() {
   }
 }
 
+// The writing observer sends on its own port. BroadcastChannel excludes
+// only that port, so independent observers in this tab also get the notice.
+const ports = new WeakMap<AbortSignal, BroadcastChannel>()
+
 export async function vaultCommit(
   call: Call,
   access: Access,
   revision: number,
   changes: VaultChange[],
   signal?: AbortSignal,
+  owner?: AbortSignal,
 ): Promise<number> {
   const expected = identity(access, signal)
   if (!validRevision(revision) || !changes.length) throw Error('请先读取最新资料并确认更改。')
@@ -125,13 +135,14 @@ export async function vaultCommit(
   if (!validRevision(result?.revision)) throw Error(invalid)
   if (result.conflict === true) throw new VaultConflict(result.revision)
   if (result.conflict !== false || result.revision !== revision + 1) throw Error(invalid)
-  const notice = channel()
+  const sender = owner && ports.get(owner)
+  const notice = sender ?? channel()
   try {
     notice?.postMessage(null)
   } catch {
     // A committed write must not appear to fail if messaging is disabled.
   } finally {
-    notice?.close()
+    if (!sender) notice?.close()
   }
   return result.revision
 }
@@ -140,9 +151,11 @@ export function watchVault(
   call: Call,
   access: Access,
   revision: number,
-  onChange: (revision: number) => void,
+  onChange: (revision: number, domains?: VaultReadResult['domains']) => void,
   signal?: AbortSignal,
   onError?: (error: unknown) => void,
+  latest?: () => number | undefined,
+  watchVisibility = true,
 ): () => void {
   if (signal?.aborted || typeof window === 'undefined') return () => {}
   const expected = identity(access, signal)
@@ -160,10 +173,20 @@ export function watchVault(
     busy = true
     try {
       checkIdentity(access, expected, life.signal)
+      const before = latest ? latest() : revision
       const result = await vaultRead(call, access, { op: 'revision' }, life.signal)
       if (life.signal.aborted) return
-      if (failed || result.revision !== revision) {
-        await onChange(result.revision)
+      // A local commit or explicit refresh may have advanced the view while
+      // this read was pending. Recovery must still reauthorize at equal revision.
+      const seen = latest ? latest() : revision
+      if (seen !== undefined && result.revision < seen && before !== seen) {
+        // Recheck a stale in-flight reply. A stable lower revision (e.g.
+        // after restoring a server backup) really does invalidate the view.
+        pending = true
+        return
+      }
+      if (failed || result.revision !== seen) {
+        await onChange(result.revision, failed ? undefined : result.domains)
         revision = result.revision
       }
       failed = false
@@ -187,13 +210,17 @@ export function watchVault(
     signal?.removeEventListener('abort', stop)
     window.clearInterval(timer)
     window.removeEventListener('focus', visible)
-    document.removeEventListener('visibilitychange', visible)
+    if (watchVisibility) document.removeEventListener('visibilitychange', visible)
+    if (signal && ports.get(signal) === channelPort) ports.delete(signal)
     channelPort?.close()
   }
   const timer = window.setInterval(visible, 5000)
   window.addEventListener('focus', visible)
-  document.addEventListener('visibilitychange', visible)
-  if (channelPort) channelPort.onmessage = probe
+  if (watchVisibility) document.addEventListener('visibilitychange', visible)
+  if (channelPort) {
+    channelPort.onmessage = probe
+    if (signal) ports.set(signal, channelPort)
+  }
   signal?.addEventListener('abort', stop, { once: true })
   // Catch writes between the initial read and listener registration.
   void probe()

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { errorText, type Call, type FontParts, type Inventory, type FontRecord } from '../core/model.ts'
-import { faceURL, useFaces, localFace, mentionsFace } from '../core/typefaces.ts'
+import { faceURL, localFace, mentionsFace } from '../core/typefaces.ts'
+import { useFaces } from '../client/use-faces.ts'
 import { Icon } from '../client/icon.tsx'
 
 const groups = [
@@ -59,7 +60,10 @@ interface PickerProps {
   inventory?: Inventory
 }
 export function FontPicker({ fonts, set, inventory }: PickerProps) {
+  const menu = React.useId()
   const [open, toggle] = React.useState<keyof FontParts>()
+  const [cursor, highlight] = React.useState(-1)
+  const selected = React.useRef<HTMLButtonElement>(null)
   const [query, type] = React.useState('')
   const options = React.useMemo(
     () => [...system, ...Object.keys(inventory?.aliasMap || {}).filter(key => inventory?.installed[key])],
@@ -68,15 +72,18 @@ export function FontPicker({ fonts, set, inventory }: PickerProps) {
   const display = (name: string) =>
     localFace.test(name) ? inventory?.aliasMap[name] || '未安装的自备字体' : name
   const matches = matching(query)
-  const entries = options.filter(n => matches(display(n)) && (!open || !fonts[open].includes(n)))
-  function start(key: keyof FontParts) {
+  const entries = options.filter(n => matches(display(n)) && (!open || !fonts[open].includes(n))).slice(0, 40)
+  React.useLayoutEffect(() => {
+    selected.current?.scrollIntoView({ block: 'nearest' })
+  }, [cursor])
+  function search(key?: keyof FontParts, value = '') {
     toggle(key)
-    type('')
+    type(value)
+    highlight(-1)
   }
   function modify(key: keyof FontParts, items: string[]) {
     set({ ...fonts, [key]: items })
-    toggle(undefined)
-    type('')
+    search()
   }
   return (
     <div className="aes-fontcats">
@@ -88,7 +95,7 @@ export function FontPicker({ fonts, set, inventory }: PickerProps) {
             key={role}
             className="aes-fontcat"
             onBlur={e => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) toggle(undefined)
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) search()
             }}
           >
             <label>{label}</label>
@@ -118,21 +125,47 @@ export function FontPicker({ fonts, set, inventory }: PickerProps) {
                   placeholder={chosen.length ? '继续添加' : '跟随版式 · 搜索字体'}
                   aria-label={'搜索' + label + '字体'}
                   value={active ? query : ''}
-                  onFocus={() => start(role)}
-                  onInput={event => {
-                    toggle(role)
-                    type(event.currentTarget.value)
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={active}
+                  aria-controls={active ? menu : undefined}
+                  aria-activedescendant={active && entries[cursor] ? menu + '-' + cursor : undefined}
+                  onFocus={() => search(role)}
+                  onClick={() => !active && search(role)}
+                  onInput={e => search(role, e.currentTarget.value)}
+                  onKeyDown={e => {
+                    if (e.nativeEvent.isComposing || e.defaultPrevented) return
+                    if (e.key === 'Tab' && active) return search()
+                    if (e.key === 'Escape' && active) search()
+                    else if (e.key === 'Enter' && active && entries[cursor]) {
+                      modify(role, [...chosen, entries[cursor]])
+                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      if (!active) search(role)
+                      else if (entries.length) {
+                        const next =
+                          e.key === 'ArrowDown' ? cursor + 1 : cursor <= 0 ? entries.length - 1 : cursor - 1
+                        highlight(next % entries.length)
+                      }
+                    } else return
+                    e.preventDefault()
+                    e.stopPropagation()
                   }}
                 />
               )}
             </div>
             {active && (
-              <div className="aes-fontcat-menu">
-                {entries.slice(0, 40).map(n => (
+              <div className="aes-fontcat-menu" id={menu} role="listbox" aria-label={label + '字体'}>
+                {entries.map((n, i) => (
                   <button
                     type="button"
                     key={n}
                     className="aes-fontcat-menu-item"
+                    id={menu + '-' + i}
+                    role="option"
+                    aria-selected={cursor === i}
+                    tabIndex={-1}
+                    ref={cursor === i ? selected : undefined}
+                    onMouseDown={e => e.preventDefault()}
                     onClick={() => modify(role, [...chosen, n])}
                   >
                     {fontLabel(display(n))}

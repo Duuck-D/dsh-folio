@@ -79,7 +79,11 @@
     const model = ports()
     const initial = source().outerHTML
     const lazy = !vendorFiles().some(r => r.name === 'folio-revision.js')
+    if (!(await fetch('/__parallel-revision')).ok) throw Error('无法启用并行加载检查')
     await launch()
+    const parallel = ['folio-collection.js', 'folio-revision.js'].every(
+      name => vendorFiles().filter(file => file.name === name).length === 1,
+    )
     const healthy = ui('save').disabled && !model.jobs.length && !(await known())
     const kinds = all('option', ui('region')).map(o => o.dataset.kind)
     const q = await query(model)
@@ -142,6 +146,7 @@
     return verdict(
       {
         '仅点创作时加载，预览不新建数据库': lazy && healthy,
+        从卡片点创作时作品库和选区并行加载且各请求一次: parallel,
         '可点选标题、图表和插画':
           kinds.includes('title') && kinds.includes('chart') && kinds.includes('illustration'),
         重复请求只调一次模型: !!single,
@@ -355,6 +360,7 @@
     await press('keep')
     await input(ui('name'), '保留这份草稿')
     const visible = () => document.dispatchEvent(new Event('visibilitychange'))
+    const start = __vault.calls.length
     identity.offline = true
     visible()
     await until(() => tool('retry'))
@@ -384,6 +390,9 @@
     const undo = shot('h2')?.textContent === '2027'
     await press('redo')
     const restored = shot('h2')?.textContent === '🐳'
+    const noIndex = !__vault.calls
+      .slice(start)
+      .some(({ request }) => request.op === 'list' && request.namespace === 'works')
     await leave()
     return verdict(
       {
@@ -393,6 +402,7 @@
         '切回离线时暂停编辑并移除可见内容，重连保留选区与草稿': hidden && recovered,
         旧权限请求晚失败不能关闭已恢复的编辑器: retained,
         恢复后仍可撤销与重做: undo && restored,
+        从对话直接创作时重连无需列出作品: noIndex,
         手动创作与恢复均不调模型或新建作品库: !model.jobs.length && !(await known()),
       },
       { numeric, locked, invalid, reset, hidden, recovered, retained, undo, restored },
@@ -527,6 +537,23 @@
     const old = await db.read(first)
     tool('revise').click()
     await until(() => ui('region') && title() === '海上邮局')
+    // A successful, unchanged revision probe cannot substitute for an
+    // identity check. Fail only the latter, then recover without clicking.
+    await input(ui('idea'), ask)
+    const revision = __vault.revision()
+    const rpc = fakeCtx.connection.rpc
+    const call = rpc.call
+    rpc.call = async (...args) => {
+      if (args[1] === 'reuse-access') throw Error('模拟身份服务不可用')
+      return call(...args)
+    }
+    document.dispatchEvent(new Event('visibilitychange'))
+    await until(() => tool('retry'))
+    const paused = !ui('idea') && !shot('h2')
+    rpc.call = call
+    document.dispatchEvent(new Event('visibilitychange'))
+    await until(() => ui('idea') && title() === '海上邮局' && !tool('retry'))
+    const recovered = ui('idea').value === ask && !model.jobs.length && __vault.revision() === revision
     await commit('珊瑚岛邮局')
     const both = await db.list()
     const last = both.find(row => row.id !== first.id)
@@ -556,6 +583,7 @@
     return verdict(
       {
         '复用副本可直接创作，保留第 13 期和 160 封': start,
+        '已存作品版本不变也重验身份，暂停后再次切回可恢复输入': paused && recovered,
         在新版上继续创作不改写上版与关联读数: conserved,
         '两次确认为两个独立作品，系列仍只有原期次': independent && prior === records(),
         '自动命名保留版本编号，期号单独展示':

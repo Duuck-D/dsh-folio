@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createVault } from './browser/vault.mjs'
 import { test } from 'node:test'
-import { Library, parsePeriods } from '../lib/core.js'
+import { Library, parsePeriods, parseTable } from '../lib/core.js'
 
 const group = {
   kind: 'bars',
@@ -50,6 +50,53 @@ test('多图长表按图号与期号核对口径、坐标、增减项和冲突',
     ['13,1,月牙岛', '15,1,月牙岛', /缺少项目/],
   ])
     assert.throws(() => parse(text.replace(a, b)), reason)
+})
+
+test('多期中英混合长表与单期共用别名，按图号核对指标、单位和坐标', () => {
+  const data = '13,2,一月,6,在途,日,1\n13,1,月牙岛,0,邮量,封,\n13,1,珊瑚岛,,邮量,封,'
+  const read = (header, body = data) => parsePeriods([group, second], header + '\n' + body, 13)
+  const expected = read('期号,图号,项目,本期,指标,单位,时间坐标')
+  for (const header of [
+    'issue,chart,label,value,metric,unit,time',
+    'PERIOD,Chart,Item,Current,指标名,UNIT,data-x',
+    '期号,chart,Name,数值,Metric,单位,x',
+  ]) {
+    assert.deepEqual(read(header), expected)
+    assert.throws(() => read(header, data.replace('日,1', '日,2')), /坐标不同/)
+    assert.throws(() => parseTable(header + '\n' + data), /批量/)
+  }
+  assert.equal(
+    parsePeriods([group], 'value,period,label\n8,13,月牙岛\n0,13,珊瑚岛', 13)[0].groups[0].rows[1].value,
+    0,
+  )
+  for (const header of [
+    'issue,期号,label,value',
+    'period,issue,label,value',
+    'issue,项目,label,value',
+    'issue,chart,图号,label,value',
+    'issue,label,value,current',
+    'issue,label,value,x,time',
+  ]) {
+    assert.throws(() => read(header), /重复/)
+  }
+  assert.throws(() => read('issue,label,value,wrong'), /表头/)
+})
+
+test('宽表先核对原始项目名，不翻译与字段别名相同的项目，保持大小写', () => {
+  const labels = ['issue', 'label', 'Value', 'Unit', 'unit', 'chart', '时间坐标']
+  const wide = { ...group, rows: labels.map(label => ({ label, raw: '', value: null })) }
+  const text = 'issue\tUnit\tperiod\tunit\tValue\tchart\tlabel\t时间坐标\n1\t2\t13\t3\t4\t5\t6\t7'
+  const result = parsePeriods([wide], text, 13)[0]
+  assert.deepEqual(
+    result.groups[0].rows.map(row => row.label),
+    labels,
+  )
+  assert.deepEqual(
+    result.groups[0].rows.map(row => row.value),
+    [1, 6, 4, 2, 3, 5, 7],
+  )
+  assert.throws(() => parsePeriods([wide], text.replace('Value', 'value'), 13))
+  assert.throws(() => parsePeriods([group], 'period,issue,珊瑚岛\n13,8,1', 13), /重复/)
 })
 
 test('拒绝不连续或重复期号、格式不符与过大批次', () => {

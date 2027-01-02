@@ -93,7 +93,7 @@ test('单卡、对比和作品集导出模块保留完整的画页代码许可�
   for (const name of ['folio-export', 'folio-collection']) {
     const bundle = await read('assets/vendor/' + name + '.js')
     assert.ok(bundle.includes(license), name + ' 代码许可与 LICENSE 不符')
-    assert.equal(bundle.includes(fonts), name === 'folio-export', name + ' 字体许可与实际导出范围不符')
+    assert.ok(bundle.includes(fonts), name + ' 未提供作品公式字体许可')
   }
 })
 

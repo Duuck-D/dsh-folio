@@ -162,7 +162,11 @@ function Panel({ session, current, anchor, close, open, loading, error, selectio
         <small>风格库</small>
         <Icon name="next" size={14} />
       </button>
-      {setting('trusted', '可信模式', '允许本页所有已完成的卡片在隔离框中运行脚本，包括历史卡片')}
+      {setting(
+        'trusted',
+        '可信模式',
+        '本页已确认的普通会话可自动运行完整卡片的脚本，包括历史卡片。受限或未确认的会话不会自动运行',
+      )}
       {current.hostVersion && current.hostVersion !== __FOLIO_VERSION__ && (
         <p className="vcp-alert vcp-version-notice" role="status">
           画页服务仍为{current.hostVersion}。请重启 dsh web 并重新打开页面，以同步全部功能。

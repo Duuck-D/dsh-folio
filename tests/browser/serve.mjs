@@ -10,17 +10,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN = path.resolve(HERE, '../..')
 const PORT = Number(process.env.PORT || 7699)
 
-/** 当前生效的「配色引擎延迟」（ms），由 /__delay 改动。 */
-let colorDelay = Number(process.env.COLOR_DELAY_MS || 0)
-
-let failNextEngine = false
-let failNextThemes = false
-let failNextComparison = false
-let failNextDirectory = false
-let failNextReuse = false
-let failNextCollection = false
-let failNextRevision = false
-
 const TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -53,7 +42,22 @@ function resolveFile(urlPath) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-export const server = http.createServer(async (req, res) => {
+// Each browser owns its failure injection, cache delays and server. Keep the
+// original single-fixture API for tests that never run concurrent browsers.
+export function createFixture() {
+  /** 当前生效的「配色引擎延迟」（ms），由 /__delay 改动。 */
+  let colorDelay = Number(process.env.COLOR_DELAY_MS || 0)
+
+  let failNextEngine = false
+  let failNextThemes = false
+  let failNextComparison = false
+  let failNextDirectory = false
+  let failNextReuse = false
+  let failNextCollection = false
+  let failNextRevision = false
+  let waitForRevision
+
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
     if (url.pathname === '/__delay') {
       colorDelay = Number(url.searchParams.get('ms') || 0)
@@ -75,6 +79,23 @@ export const server = http.createServer(async (req, res) => {
       failNextReuse = true
       res.writeHead(204).end()
       return
+    }
+    // A serialized loader would wait for the collection before starting the
+    // editor. Hold that response until the editor request has reached us.
+    if (url.pathname === '/__parallel-revision') {
+      waitForRevision = Promise.withResolvers()
+      res.writeHead(204).end()
+      return
+    }
+    if (waitForRevision && url.pathname === '/dsh-folio/vendor/folio-revision.js')
+      waitForRevision.resolve(true)
+    if (waitForRevision && url.pathname === '/dsh-folio/vendor/folio-collection.js') {
+      const parallel = await Promise.race([waitForRevision.promise, sleep(1500)])
+      waitForRevision = undefined
+      if (!parallel) {
+        res.writeHead(503).end('editor request not started')
+        return
+      }
     }
     if (url.pathname === '/__fail-revision-once') {
       failNextRevision = true
@@ -156,43 +177,52 @@ export const server = http.createServer(async (req, res) => {
       res.end('missing file')
     }
   })
-async function closeFixture() {
-  if (!server.listening) return
-  const closed = once(server, 'close')
-  server.close()
-  server.closeAllConnections()
-  await closed
-}
+  async function closeFixture() {
+    if (!server.listening) return
+    const closed = once(server, 'close')
+    server.close()
+    server.closeAllConnections()
+    await closed
+  }
 
-// Storage events and locks can outlive a closed target. Separate scenarios
-// by origin, but let the tabs in each scenario share real browser storage.
-const origins = new Set()
-export async function freshOrigin(ms = 0) {
-  await closeFixture()
-  for (let attempt = 0; attempt < 16; attempt++) {
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const origin = 'http://127.0.0.1:' + server.address().port
-    if (!origins.has(origin)) {
-      try {
-        const response = await fetch(origin + '/__delay?ms=' + ms)
-        if (!response.ok || (await response.json()).colorDelay !== ms)
-          throw new Error('测试服务器初始化失败 ' + origin)
-        origins.add(origin)
-        return origin
-      } catch (error) {
-        // Some Windows ephemeral ranges include ports blocked by Fetch.
-        // Retry only that allocation, never a failed scenario or HTTP error.
-        if (error.cause?.message !== 'bad port') {
-          await closeFixture()
-          throw error
+  // Storage events and locks can outlive a closed target. Separate scenarios
+  // by origin, but let the tabs in each scenario share real browser storage.
+  const origins = new Set()
+  async function freshOrigin(ms = 0) {
+    await closeFixture()
+    // A previous scenario may have failed before consuming its injected fault.
+    failNextEngine = failNextThemes = failNextComparison = false
+    failNextDirectory = failNextReuse = failNextCollection = failNextRevision = false
+    waitForRevision = undefined
+    for (let attempt = 0; attempt < 16; attempt++) {
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const origin = 'http://127.0.0.1:' + server.address().port
+      if (!origins.has(origin)) {
+        try {
+          const response = await fetch(origin + '/__delay?ms=' + ms)
+          if (!response.ok || (await response.json()).colorDelay !== ms)
+            throw new Error('测试服务器初始化失败 ' + origin)
+          origins.add(origin)
+          return origin
+        } catch (error) {
+          // Some Windows ephemeral ranges include ports blocked by Fetch.
+          // Retry only that allocation, never a failed scenario or HTTP error.
+          if (error.cause?.message !== 'bad port') {
+            await closeFixture()
+            throw error
+          }
         }
       }
+      await closeFixture()
     }
-    await closeFixture()
+    throw new Error('无法为新场景分配可用的独立端口')
   }
-  throw new Error('无法为新场景分配可用的独立端口')
+
+  return { server, freshOrigin, close: closeFixture }
 }
+
+export const { server, freshOrigin } = createFixture()
 
 if (import.meta.main || path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
   server.listen(PORT, '127.0.0.1', () => console.log('[serve] http://127.0.0.1:' + server.address().port + '/h/index.html'))

@@ -58,10 +58,18 @@ test('public source, settings UI, backup instructions and inbox guide remain all
     'tests/browser/backup.js',
     'src/client/settings.tsx',
     'src/host/vault.ts',
+    'tsconfig.json',
+    'tsconfig.core.json',
+    'src/host/tsconfig.json',
     'package.json',
   ]) {
     checkEntry(name, Buffer.from('public text'))
   }
+})
+
+test('only the checked TypeScript projects may add configuration files', () => {
+  for (const name of ['tsconfig.dev.json', 'src/host/tsconfig.dev.json', 'src/other/tsconfig.json'])
+    assert.throws(() => checkEntry(name, Buffer.from('{}')), /configuration/)
 })
 
 test('private files are ignored by Git and rejected even when explicitly added', t => {

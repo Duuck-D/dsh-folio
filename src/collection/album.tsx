@@ -55,7 +55,7 @@ export function Album({
     (from: { target: number; jump: number }, target: number) => ({ target, jump: from.jump + 1 }),
     { target: 0, jump: 0 },
   )
-  const [cards, setCards] = React.useState<Map<string, Blob>>()
+  const [cards, setCards] = React.useState<Awaited<ReturnType<typeof albumCards>>>()
   const [preview, show] = React.useState<Preview>()
   const [attempt, retry] = React.useState(0)
   const [error, fail] = React.useState('')
@@ -173,7 +173,7 @@ export function Album({
       await authorize()
       active.throwIfAborted()
       let blob = preview.blob
-      let skipped = false
+      let skipped = !!cards?.skipped
       if (kind === 'pdf') {
         const api = await exporting()
         const pictures = await api.posterCards(
@@ -182,6 +182,7 @@ export function Album({
           n => {
             if (!active.aborted) report('正在绘制 ' + n + ' / ' + order.length)
           },
+          'pdf',
         )
         active.throwIfAborted()
         report('正在生成 PDF…')
@@ -197,7 +198,9 @@ export function Album({
       active.throwIfAborted()
       download(blob, nameFor(book.title) + '.' + kind)
       report(
-        skipped ? '已导出，部分图片未能嵌入。' : '已导出整本 ' + kind.toUpperCase() + ' · ' + count + ' 页',
+        skipped
+          ? '已导出，部分资源未能呈现，请核对文件。'
+          : '已导出整本 ' + kind.toUpperCase() + ' · ' + count + ' 页',
       )
     } catch (e) {
       if (active.aborted) return
@@ -463,7 +466,12 @@ export function Album({
           {problem ? (
             <p role="alert">{problem}</p>
           ) : (
-            <p role="status">{notice || 'HTML 可翻页和展开正文。PDF 为静态图像，按设置展开。'}</p>
+            <p role="status">
+              {notice ||
+                (cards?.skipped
+                  ? '部分资源未能呈现，请核对预览。'
+                  : 'HTML 可翻页和展开正文。PDF 为静态图像，按设置展开。')}
+            </p>
           )}
           {busy ? (
             <button type="button" data-album="cancel" onClick={cancel}>

@@ -12,6 +12,26 @@ const card = (node, time = 1700000000000, part = '0:0', source = '同一份内�
   frame: { source, page: false, streaming: false, override: '' },
 })
 
+test('同批挂载与卸载只合并行通知，权限变更立即送达', async () => {
+  const registry = new CardRegistry()
+  let calls = 0
+  registry.subscribe(() => calls++)
+  const release = Array.from({ length: 150 }, () => registry.register(card(), scope, {}))
+  assert.equal(registry.size(scope), 150)
+  assert.equal(calls, 0)
+  await Promise.resolve()
+  assert.equal(calls, 1)
+  for (const remove of release) remove()
+  assert.equal(registry.size(scope), 0)
+  await Promise.resolve()
+  assert.equal(calls, 2)
+  registry.register(card(), scope, {})
+  registry.notify()
+  assert.equal(calls, 3)
+  await Promise.resolve()
+  assert.equal(calls, 3)
+})
+
 test('时间回溯要求当前会话内的时间、位置、内容唯一，编辑器副本按原标识定位', () => {
   const registry = new CardRegistry()
   const current = card()

@@ -9,17 +9,35 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 process.chdir(root)
 const { name, version } = JSON.parse(await readFile('package.json', 'utf8'))
 const verify = process.argv.includes('--verify')
+// In CI compare the checked-in bytes before replacing them. A second,
+// independent --verify pass then checks the files actually written to disk.
+const rebuild = process.argv.includes('--rebuild')
+if (verify && rebuild) throw Error('请选择校验或受检重建')
 const selected = process.argv.slice(2).filter(s => !s.startsWith('--'))
 const notices = new Notices()
 async function emit(out, content) {
   const file = Buffer.from(content)
-  if (verify) {
+  if (verify || rebuild) {
     if (!(await readFile(out)).equals(file)) throw Error('构建文件与源码不同，请执行 npm run build  ' + out)
-  } else {
+  }
+  if (!verify) {
     await mkdir(path.dirname(out), { recursive: true })
     await writeFile(out, file)
   }
 }
+// The five optional React factories already receive a scoped require function.
+// Share only modules that the main client ships, without a second network hop.
+const sharedClient = {
+  name: 'shared-client',
+  setup(b) {
+    b.onResolve({ filter: /\/(assets|icon|library|registry|vault)\.tsx?$/ }, args => {
+      const file = path.resolve(args.resolveDir, args.path)
+      if (path.dirname(file) === path.resolve('src/client'))
+        return { path: 'folio:' + path.parse(file).name, external: true }
+    })
+  },
+}
+
 const outputs = [
   ['core', 'src/core/index.ts', 'lib/core.js'],
   ['themes', 'src/design/themes.ts', 'assets/vendor/vcp-themes.js'],
@@ -94,7 +112,9 @@ for (const [key, entry, out, target] of outputs) {
               },
             },
           ]
-        : [],
+        : target === 'react'
+          ? [sharedClient]
+          : [],
   })
   notices.add(result.metafile)
   const generated = new Set()
@@ -109,7 +129,7 @@ for (const [key, entry, out, target] of outputs) {
     const dir = path.join(path.dirname(out), 'charts')
     for (const file of await readdir(dir)) {
       if (!/^folio-[A-Za-z0-9]{8}\.js$/.test(file) || generated.has(file)) continue
-      if (verify) throw Error('过期的图表模块 ' + file)
+      if (verify || rebuild) throw Error('过期的图表模块 ' + file)
       await unlink(path.join(dir, file))
     }
   }

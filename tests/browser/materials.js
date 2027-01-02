@@ -249,6 +249,13 @@
         .join('|') === '—|—|—'
     const thumbWidth = surface('thumbnail').getBoundingClientRect().width
     const blank = clean(preview) && clean(surface('thumbnail')) && !templates().length && thumbWidth > 50
+    const old = surface('thumbnail')
+    const mini = t('thumbnail').closest('.fm-mini')
+    mini.style.transform = 'translateX(-20000px)'
+    await until(() => !surface('thumbnail'))
+    mini.style.removeProperty('transform')
+    await until(() => surface('thumbnail')?.querySelector('summary'))
+    const recycled = !old.isConnected && preview.isConnected && clean(surface('thumbnail'))
     const illustration =
       t('artwork')?.checked &&
       all('svg path', preview).length >= 20 &&
@@ -311,6 +318,7 @@
     return verdict(
       {
         保存前的预览和缩略图均不含旧读数或原文: blank,
+        离屏回收缩略图并在返回时重建且不打断主预览: recycled,
         版式和静态插画及折叠区保留: illustration && active && shape,
         可明确选择保留指标和标签且不带旧值: named,
         存储去除正文会话与读数且不改原卡: stripped && original,

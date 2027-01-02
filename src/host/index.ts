@@ -1,11 +1,13 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { record, type Methods } from '../core/model.ts'
 import { forAuraBot, guardContext, type Audience, type Assemble } from './audience.ts'
 import { accessFor, type AccessServices } from './access.ts'
 import { Profile } from './profile.ts'
 import { type FontConfig, included } from './fonts.ts'
-import { home, pkg, Problem, fail } from './files.ts'
-import { type Llm, generate } from './draft.ts'
+import { directory, home, instance, pkg, Problem, fail } from './files.ts'
+import { draftsFor } from './draft.ts'
+import type { Llm } from './generation.ts'
 import { revisionsFor } from './revision.ts'
 import { openVault } from './vault.ts'
 import {
@@ -55,6 +57,7 @@ function dispatchFor(
   vault: () => ReturnType<typeof openVault>,
 ): Dispatch {
   const { fonts, styles } = profile
+  const drafts = draftsFor(model, () => fonts.aliases(), signal)
   const revisions = revisionsFor(model, access, () => profile.snapshot.render, signal)
   // A library ID is a stale-page guard, never authority or a database selector.
   // Session IDs are looked up on this host, including for archived sessions.
@@ -82,7 +85,10 @@ function dispatchFor(
     'cancel-revision': revisions.cancel,
     'set-state': async p => {
       const next = await profile.set(p)
-      if (!next.render) revisions.stop()
+      if (!next.render) {
+        revisions.stop()
+        drafts.stop()
+      }
       return next
     },
     'set-style': p => profile.select(p),
@@ -100,7 +106,8 @@ function dispatchFor(
     'font-aliases': () => fonts.get(false),
     'add-fonts-root': p => profile.changeFont(p.path, true),
     'remove-fonts-root': p => profile.changeFont(p.path, false),
-    'ai-generate': async (p, transport) => generate(model(), p.idea, await fonts.aliases(), transport),
+    'ai-generate': drafts.generate,
+    'cancel-draft': drafts.cancel,
   }
   const serial = new Set<keyof Methods>([
     'set-state',
@@ -152,15 +159,31 @@ export function apply(ctx: Host, config: FontConfig = {}) {
   if (!server || !prompt) return
   const profile = new Profile(config)
   const lifecycle = new AbortController()
-  const managed = new Set<string>()
   // Lazy opening keeps card rendering usable even when storage is offline.
   let database: ReturnType<typeof openVault> | undefined
   const vault = () => (database ??= openVault(home))
+  // Retain a denial in memory if the disk is unavailable. Prompt assembly
+  // must continue even when persistence fails, including for other plugins.
+  const unrecorded = new Set<string>()
+  function remember(id: string, bot: boolean) {
+    if (lifecycle.signal.aborted) return
+    try {
+      // Ordinary conversations should neither create a database nor write
+      // every turn. A prior restriction is lifted by a normal assembly.
+      if (!bot && !database && (!directory() || !existsSync(path.join(instance, 'folio.sqlite3')))) return
+      if (vault().managed(id) !== bot) vault().managed(id, bot)
+      unrecorded.delete(id)
+    } catch {
+      if (bot) unrecorded.add(id)
+    }
+  }
   const call = dispatchFor(
     profile,
     () => ctx.get('llm') || ctx.llm,
     lifecycle.signal,
-    accessFor(ctx, managed, lifecycle.signal, () => vault().libraryId),
+    accessFor(ctx, lifecycle.signal, id =>
+      unrecorded.has(id) || vault().managed(id) ? undefined : vault().libraryId,
+    ),
     vault,
   )
   ctx.inject(['connection'], context => {
@@ -193,7 +216,7 @@ export function apply(ctx: Host, config: FontConfig = {}) {
           text: input => (forAuraBot(input, presets) ? '' : profile.prompt),
         }),
       )
-      if (ctx.on) dispose.push(ctx.on('system-prompt/assemble', guardContext(section, managed)))
+      if (ctx.on) dispose.push(ctx.on('system-prompt/assemble', guardContext(section, remember)))
       dispose.push(
         server.register(assetRoute(channel + '/fonts', () => profile.fonts.paths, fontTypes, included)),
       )

@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { mountPreview } from '../client/preview.ts'
 import { Icon } from '../client/icon.tsx'
 import { newId } from '../client/library.ts'
 import { errorText } from '../core/model.ts'
@@ -49,26 +50,32 @@ function Sample({ engine, catalog, call, source, small }: View & { source: strin
     let surface: ReturnType<typeof engine.mount> | undefined
     function draw() {
       if (surface) return
-      surface = engine.mount(el, { call, reply: () => false }, r => fail(r.failure || ''), {
-        readOnly: true,
-        collect: () => {},
-      })
+      surface = mountPreview(engine, el, call, fail)
       surface.update({ source, catalog, page: false, streaming: false, override: '' })
     }
     fail('')
+    let timer = 0
+    let disposed = false
     const observer =
       small &&
+      window.IntersectionObserver &&
       new IntersectionObserver(entries => {
-        if (entries.some(e => e.isIntersecting)) {
-          observer && observer.disconnect()
-          draw()
-        }
+        if (disposed) return
+        clearTimeout(timer)
+        if (entries.at(-1)?.isIntersecting) draw()
+        else if (surface)
+          timer = window.setTimeout(() => {
+            surface?.destroy()
+            surface = undefined
+          }, 900)
       })
-    if (observer) {
-      el.inert = true
-      observer.observe(el)
-    } else draw()
+    el.inert = !!small
+    // The outer thumbnail has a fixed height even after its child is recycled.
+    if (observer) observer.observe(el.parentElement!)
+    else draw()
     return () => {
+      disposed = true
+      clearTimeout(timer)
       if (observer) observer.disconnect()
       surface?.destroy()
     }

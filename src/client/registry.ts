@@ -1,19 +1,8 @@
+import { fingerprint } from '../core/fingerprint.ts'
 import type { CardFrame } from '../core/ports.ts'
 
+export { fingerprint }
 export type Scope = string | symbol
-
-// Compact, opaque references for bookmarks and sources. Include position and
-// content to distinguish duplicate and edited cards without saving their text.
-export function fingerprint(value: string) {
-  let a = 0x811c9dc5,
-    b = 0x9e3779b9
-  for (let i = 0; i < value.length; i++) {
-    const n = value.charCodeAt(i)
-    a = Math.imul(a ^ n, 16777619)
-    b = Math.imul(b ^ n, 2246822519)
-  }
-  return (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36)
-}
 
 export interface Origin {
   live?: symbol
@@ -86,6 +75,7 @@ export class CardRegistry {
   private roots = new WeakMap<Element, symbol>()
   private conversations = new Map<Scope, Map<symbol, Entry>>()
   private listeners = new Set<() => void>()
+  private queued = false
   private revision = 0
   private next = 0
 
@@ -100,7 +90,17 @@ export class CardRegistry {
     }
   }
   get = () => this.revision
+  // Batch only row registration churn. Authority, navigation and library
+  // changes use notify() and remain synchronous, even during a pending batch.
+  private rowsChanged() {
+    if (this.queued) return
+    this.queued = true
+    queueMicrotask(() => {
+      if (this.queued) this.notify()
+    })
+  }
   notify() {
+    this.queued = false
     this.revision++
     for (const fn of this.listeners) fn()
   }
@@ -123,11 +123,11 @@ export class CardRegistry {
     card.scope = scope
     index.set(card.id, { card, anchor, serial: ++this.next })
     this.conversations.set(scope, index)
-    this.notify()
+    this.rowsChanged()
     return () => {
       index.delete(card.id)
       if (!index.size) this.conversations.delete(scope)
-      this.notify()
+      this.rowsChanged()
       return !index.size
     }
   }

@@ -374,7 +374,7 @@ window.__runPromise = import('/h/vault.mjs').then(async ({createVault}) => {
   window.__vault = createVault()
   return runners[scenario]()
 })
-window.__runPromise.then(function (r) {
+window.__runPromise = window.__runPromise.then(function (r) {
   window.__RESULT = Object.assign({ scenario: scenario }, r)
 }).catch(function (e) {
   window.__RESULT = { scenario: scenario, pass: false, error: String((e && e.stack) || e) }

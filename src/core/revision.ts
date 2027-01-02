@@ -37,6 +37,27 @@ function palette(value: unknown) {
   return Array.from(value, color)
 }
 
+// Labels such as "Position: Lead" and "Data: 2026 Q1" are ordinary copy.
+// Reject declaration syntax and executable markup, not the field names alone.
+function codeLike(value: string) {
+  if (/<\s*[a-z!/?]|[{}]|@import\b|\b(?:url|expression)\s*\(|\b(?:javascript|vbscript)\s*:/i.test(value))
+    return true
+  if (/\bdata\s*:\s*(?:,|;|[\w.+-]+\/[\w.+-]+[;,])/i.test(value)) return true
+  // The actual browser handlers are ononline / onoffline. A status count is
+  // not a handler, but its value must be a number, never an expression.
+  const attributes = value.replace(/\b(?:online|onsite)\s*=\s*\d+(?:\.\d+)?%?(?=$|[\s,，。])/gi, '')
+  if (/\b(?:style|on[a-z]+)\s*=/i.test(attributes)) return true
+  return (
+    /(?:^|[;\s])(?:color|--[\w-]+)\s*:/i.test(value) ||
+    /(?:^|[;\s])(?:background|font|display|position|transform|opacity)\s*:\s*(?:[^;\n]*;|#|[\w-]+\(|(?:inherit|initial|revert|unset|none)\b)/i.test(
+      value,
+    ) ||
+    /\bopacity\s*:\s*[.\d]|\bfont\s*:\s*(?:[\w-]+\s+)*\d+(?:\.\d+)?(?:px|pt|em|rem|%)/i.test(value) ||
+    /\bposition\s*:\s*(?:absolute|fixed|static|sticky|relative)\b/i.test(value) ||
+    /\bdisplay\s*:\s*(?:block|inline|flex|grid|table|contents|flow-root|list-item)\b/i.test(value)
+  )
+}
+
 function words(value: unknown, title: boolean) {
   if (
     typeof value !== 'string' ||
@@ -44,10 +65,7 @@ function words(value: unknown, title: boolean) {
     !/[^\s\p{Default_Ignorable_Code_Point}]/u.test(value) ||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\p{Cs}]/u.test(value) ||
     (title && /[\r\n\u2028\u2029]/.test(value)) ||
-    /<\s*[a-z!/?]|[{}]|@import\b|\b(?:url|expression)\s*\(|\b(?:javascript|vbscript|data)\s*:/i.test(value) ||
-    /\b(?:on[a-z]+|style)\s*=|(?:^|[;\s])(?:color|background|font|display|position|transform|opacity|--[\w-]+)\s*:/i.test(
-      value,
-    )
+    codeLike(value)
   )
     invalid()
   return value.trim()

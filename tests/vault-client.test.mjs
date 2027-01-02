@@ -272,3 +272,51 @@ test('禁用跨标签消息时仍可发现其他设备的修改，隐藏页面�
   stop()
   assert.deepEqual(revisions, [1, 2, 2])
 })
+
+test('写入只跳过自己的观察端，滞后探针复查后仍能识别同库版本回退', async t => {
+  const { ports, messages, tick } = browser(t)
+  const own = new AbortController()
+  const peer = new AbortController()
+  const old = Promise.withResolvers()
+  let seen = 1
+  let revision = 1
+  const changesSeen = []
+  const remote = []
+  let reads = 0
+  const reader = async () => ({ revision, entries: [] })
+  watchVault(
+    async () => (++reads === 1 ? old.promise : reader()),
+    access,
+    seen,
+    n => changesSeen.push(n),
+    own.signal,
+    undefined,
+    () => seen,
+  )
+  watchVault(reader, access, seen, n => remote.push(n), peer.signal)
+  await turn()
+  seen = await vaultCommit(
+    async () => ({ revision: ++revision, conflict: false }),
+    access,
+    seen,
+    changes,
+    undefined,
+    own.signal,
+  )
+  await turn()
+  assert.equal(ports.size, 2)
+  assert.deepEqual(messages, [null])
+  assert.deepEqual(remote, [2])
+  old.resolve({ revision: 1, entries: [] })
+  await turn()
+  assert.equal(reads, 2)
+  assert.deepEqual(changesSeen, [])
+  revision = 1
+  tick()
+  await turn()
+  assert.deepEqual(changesSeen, [1])
+  assert.deepEqual(remote, [2, 1])
+  own.abort()
+  peer.abort()
+  assert.equal(ports.size, 0)
+})

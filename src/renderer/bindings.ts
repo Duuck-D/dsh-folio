@@ -1,4 +1,5 @@
-import { readSeries, type Series } from '../core/series.ts'
+import { type Series } from '../core/series.ts'
+import { readSeries } from './read-series.ts'
 import { readings, rowReading } from '../core/readings.ts'
 
 const selector = '[data-folio-bars],[data-folio-trend]'

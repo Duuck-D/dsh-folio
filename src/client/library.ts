@@ -1,5 +1,5 @@
 import type { Call } from '../core/model.ts'
-import type { VaultChange, VaultEntry } from '../core/vault.ts'
+import type { VaultChange, VaultEntry, VaultReadResult } from '../core/vault.ts'
 import { vaultCommit, VaultConflict, vaultRead, watchVault } from './vault.ts'
 import type { CardFrame } from '../core/ports.ts'
 import { sameTemplate, type Access, type Template } from '../core/reuse.ts'
@@ -177,9 +177,11 @@ function sibling(cards: Candidate[], origin?: Origin) {
 
 export class Library {
   private books = new Map<Scope, Book>()
+  private opening = new WeakMap<AbortSignal, Promise<void>>()
   private latest = new Map<Scope, Session>()
   private bots = new Map<Scope, number>()
   private denied = new Set<Scope>()
+  private probes = new Map<Scope, { check: Promise<boolean>; users: Set<AbortSignal> }>()
   private requests = 0
   private resolved = 0
   private libraryId?: string
@@ -194,6 +196,7 @@ export class Library {
 
   reset() {
     this.version++
+    this.probes.clear()
     this.libraryId = undefined
     for (const { life, watch } of this.latest.values()) {
       life.abort()
@@ -213,12 +216,55 @@ export class Library {
   // A settings menu, directory and editor can all refresh the same book.
   // Display the outcome of the accepted read, never a stale caller's result.
   status(scope: Scope): Access | undefined {
-    if (this.isBot(scope)) return { scope, blocked: true }
+    if (this.isBot(scope) || this.denied.has(scope)) return { scope, blocked: true }
     if (typeof scope !== 'string') return { scope, blocked: false }
     return this.latest.get(scope)?.access
   }
   isBot(scope: Scope) {
     return this.bots.has(scope)
+  }
+  scriptVersion(scope?: Scope) {
+    if (typeof scope === 'string' && !this.isBot(scope) && !this.denied.has(scope)) return this.version
+  }
+
+  // Only simultaneous cards in the same conversation share a check. No
+  // permission is cached for later cards, and no saved content is requested.
+  checkScripts(scope: string, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted || this.scriptVersion(scope) === undefined) return Promise.resolve(false)
+    const pending = this.probes.get(scope)
+    if (pending && [...pending.users].some(user => !user.aborted)) {
+      pending.users.add(signal)
+      return pending.check
+    }
+    const users = new Set([signal])
+    const check: Promise<boolean> = this.call('reuse-access', { sessionId: scope })
+      .then(result => {
+        if (
+          this.probes.get(scope)?.check !== check ||
+          this.scriptVersion(scope) === undefined ||
+          [...users].every(user => user.aborted)
+        )
+          return false
+        if (result.blocked === true) {
+          this.denied.add(scope)
+          this.forget(scope)
+          this.notify()
+          return false
+        }
+        if (result.blocked !== false || !result.libraryId || typeof result.libraryId !== 'string') return false
+        if (this.libraryId && this.libraryId !== result.libraryId) {
+          this.revoke()
+          return false
+        }
+        this.libraryId = result.libraryId
+        return true
+      })
+      .catch(() => false)
+      .finally(() => {
+        if (this.probes.get(scope)?.check === check) this.probes.delete(scope)
+      })
+    this.probes.set(scope, { check, users })
+    return check
   }
   private origin(card: Candidate) {
     const origin = originOf(card)
@@ -232,6 +278,7 @@ export class Library {
     const count = this.bots.get(scope) ?? 0
     this.bots.set(scope, count + 1)
     if (!count) {
+      this.probes.delete(scope)
       const batch = this.latest.get(scope)
       batch?.life.abort()
       batch?.watch?.abort()
@@ -294,50 +341,78 @@ export class Library {
     // Even a cache hit requires a successful host check. A short revision
     // probe avoids transferring every template on each unrelated action.
     const cached = this.books.get(scope)
+    const baseline = [...this.books.values()].reduce((latest, book) => Math.max(latest, book.revision), 0)
+    const checkRevision = (revision: number) => {
+      signal.throwIfAborted()
+      // A host restored to an older snapshot can reuse a library ID.
+      // Invalidate outstanding writes and every scope sharing its templates.
+      if (revision < baseline) {
+        this.revoke()
+        throw Error(changed)
+      }
+    }
+    let probe: VaultReadResult | undefined
     if (cached && cached.libraryId === libraryId) {
-      const current = await vaultRead(this.call, access, { op: 'revision' }, signal)
-      if (cached.revision === current.revision) return
+      probe = await vaultRead(this.call, access, { op: 'revision' }, signal)
+      checkRevision(probe.revision)
+      if (cached.revision === probe.revision) return
     }
     const session = fingerprint(String(scope))
-    // A concurrent commit can land between two lists. Never derive a write
-    // from a mixture of revisions or publish a partially refreshed directory.
+    // Partial refresh is safe only when every returned list matches the
+    // probe. A concurrent commit or an older host requires a full snapshot.
     for (let attempt = 0; attempt < 6; attempt++) {
-      const [issues, designs, marks] = await Promise.all([
-        vaultRead(
+      const domains =
+        !attempt && cached && probe && probe.revision > cached.revision ? probe.domains : undefined
+      const list = (namespace: 'editions' | 'templates' | 'stars') => {
+        if (domains && domains[namespace] <= cached!.revision) return
+        return vaultRead(
           this.call,
           access,
-          { op: 'list', namespace: 'editions', scope: session, values: true },
+          {
+            op: 'list',
+            namespace,
+            ...(namespace === 'templates' ? {} : { scope: session }),
+            values: true,
+          },
           signal,
-        ),
-        vaultRead(this.call, access, { op: 'list', namespace: 'templates', values: true }, signal),
-        vaultRead(this.call, access, { op: 'list', namespace: 'stars', scope: session, values: true }, signal),
-      ])
-      signal.throwIfAborted()
-      if (issues.revision !== designs.revision || issues.revision !== marks.revision) continue
-      // Another scope can already have received a newer shared template list.
-      if ([...this.books.values()].some(book => book.revision > issues.revision)) continue
-      const prior = this.books.get(scope)
-      const old = new Map(prior?.cards.map(c => [c.edition!.id, c]))
+        )
+      }
+      const [issues, designs, marks] = await Promise.all([list('editions'), list('templates'), list('stars')])
+      const revision = domains ? probe!.revision : issues!.revision
+      checkRevision(revision)
+      if ([issues, designs, marks].some(result => result && result.revision !== revision)) continue
+      if ([...this.books.values()].some(book => book.revision > revision)) continue
+      if (!issues && !designs && !marks) {
+        // Only unrelated works changed. Keep all card and template identities.
+        if (this.books.get(scope) === cached) cached!.revision = revision
+        return
+      }
       const damaged = new Set<string>()
-      const cards = read(issues.entries, damaged, snapshot).map(row => {
-        const known = old.get(row.id)
-        const current = candidate(scope, row)
-        return known && sameEdition(known, current) ? known : current
-      })
-      const templates = read(designs.entries, damaged, template).reverse()
-      const stars = new Set<string>()
-      for (const { id, value } of marks.entries) {
+      if (domains) {
+        for (const key of cached!.damaged)
+          if (
+            (!issues && key.startsWith('editions/')) ||
+            (!designs && key.startsWith('templates/')) ||
+            (!marks && key.startsWith('stars/'))
+          )
+            damaged.add(key)
+      }
+      let cards = cached?.cards ?? []
+      if (issues) {
+        const old = new Map(this.books.get(scope)?.cards.map(c => [c.edition!.id, c]))
+        cards = read(issues.entries, damaged, snapshot).map(row => {
+          const known = old.get(row.id)
+          const current = candidate(scope, row)
+          return known && sameEdition(known, current) ? known : current
+        })
+      }
+      const templates = designs ? read(designs.entries, damaged, template).reverse() : cached!.templates
+      const stars = marks ? new Set<string>() : cached!.stars
+      for (const { id, value } of marks?.entries ?? []) {
         if (digest(id) && value === true) stars.add(id)
         else damaged.add('stars/' + id)
       }
-      this.publish(scope, {
-        libraryId: libraryId!,
-        revision: issues.revision,
-        cards,
-        templates,
-        stars,
-        damaged,
-      })
+      this.publish(scope, { libraryId: libraryId!, revision, cards, templates, stars, damaged })
       return
     }
     throw Error(unavailable)
@@ -366,6 +441,7 @@ export class Library {
         this.forget(scope, true)
         void this.access(scope)
       },
+      () => this.books.get(scope)?.revision,
     )
   }
 
@@ -410,8 +486,11 @@ export class Library {
       return value
     }
     // An unavailable RPC cannot override a previous explicit host denial.
-    if (response?.blocked === true) this.denied.add(scope)
-    if (response?.blocked === false) this.denied.delete(scope)
+    if (response?.blocked === true) {
+      this.probes.delete(scope)
+      this.denied.add(scope)
+    }
+    if (response?.blocked === false && this.denied.delete(scope)) this.notify()
     if (response?.blocked !== false || typeof response.libraryId !== 'string' || !response.libraryId) {
       const restricted = this.denied.has(scope)
       const close = restricted && batch.watch
@@ -431,7 +510,17 @@ export class Library {
     const access: Access = { scope, libraryId: response.libraryId, blocked: false }
     const { signal } = batch.life
     try {
-      await this.load(access, signal)
+      // Share the cold lists only after each caller has been authorized.
+      // Session invalidation rotates the signal and isolates any late results.
+      if (this.books.has(scope)) await this.load(access, signal)
+      else {
+        let opening = this.opening.get(signal)
+        if (!opening) {
+          opening = this.load(access, signal).finally(() => this.opening.delete(signal))
+          this.opening.set(signal, opening)
+        }
+        await opening
+      }
       if (signal.aborted) return { scope, blocked: true, problem: changed }
       this.watch(access, batch)
       return finish(access)
@@ -483,7 +572,14 @@ export class Library {
       if (changes.some(c => book.damaged.has(c.namespace + '/' + c.id)))
         throw Error('已有同一标识的记录，请重新打开。')
       try {
-        next.revision = await vaultCommit(this.call, current, book.revision, changes, active)
+        next.revision = await vaultCommit(
+          this.call,
+          current,
+          book.revision,
+          changes,
+          active,
+          batch.watch?.signal,
+        )
       } catch (error) {
         if (active.aborted) throw Error(changed)
         // Re-read and recompute every branch or precondition. A replacement

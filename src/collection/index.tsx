@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useDialog } from '../client/dialog.ts'
 import { Cover, Icon } from '../client/icon.tsx'
 import { fingerprint } from '../client/registry.ts'
 import { errorText } from '../core/model.ts'
@@ -71,7 +72,6 @@ export function Workbench(props: CollectionProps) {
         ? { type: 'workspace' }
         : { type: 'gallery' },
   )
-  const dialog = React.useRef<HTMLDialogElement>(null)
   const offset = React.useRef(0)
   const serial = React.useRef(0)
   const returnToStage = React.useRef(false)
@@ -90,8 +90,7 @@ export function Workbench(props: CollectionProps) {
       show({ type: 'gallery' })
     }
   }
-  const dismiss = React.useRef(back)
-  dismiss.current = back
+  const dialog = useDialog(back)
   const active = React.useCallback(
     () =>
       !signal.aborted &&
@@ -122,28 +121,32 @@ export function Workbench(props: CollectionProps) {
     }
   }, [scope, active, access.libraryId, selection, signal, close])
   const connection = React.useRef<CollectionStore>()
+  const displayed = React.useRef<number>()
   const originals = React.useRef(new Map<string, Work>())
   React.useLayoutEffect(() => {
-    const store = (connection.current = new CollectionStore(call, access, authorize, signal))
+    const store = (connection.current = new CollectionStore(call, access, authorize, signal, false))
     return () => {
       store.close()
+      displayed.current = undefined
       connection.current = undefined
     }
   }, [call, access, authorize, signal])
   const read = React.useCallback(
-    async (work: Work) => {
+    async (work: Work, preview = false) => {
       if (!active()) throw Error('会话已切换。')
       // A root may have a display-only issue inferred from a child.
       const row = originals.current.get(work.id)
       if (!row || workVersion(row) !== workVersion(work)) throw Error('作品已更改，请刷新后重试。')
-      const frame = await connection.current!.read(row)
+      const store = connection.current!
+      const frame = await (preview ? store.readPreview(row) : store.read(row))
       if (!active()) throw Error('会话已切换。')
       return plainFrame(engine, frame).frame
     },
     [engine, active],
   )
+  const readPreview = React.useCallback((work: Work) => read(work, true), [read])
   const refresh = React.useCallback(
-    async (reauthenticate = true, saved = false) => {
+    async (reauthenticate: boolean | 'visible' = true, saved = false) => {
       const id = ++serial.current
       try {
         if (reauthenticate) await authorize()
@@ -154,8 +157,19 @@ export function Workbench(props: CollectionProps) {
           if (active() && serial.current === id) fail('')
           return
         }
-        const { works: next, damaged } = await connection.current!.listWithStatus()
         if (!active() || serial.current !== id) return
+        const store = connection.current!
+        // Compare with the actual displayed list. A superseded read or a
+        // pending post-save refresh may already have advanced the store.
+        const before = displayed.current
+        if (reauthenticate === 'visible' && before !== undefined) {
+          const { revision, domains } = await store.vaultRead({ op: 'revision' })
+          if (!active() || serial.current !== id) return
+          if (revision === before || (revision > before && domains && domains.works <= before)) return
+        }
+        const { works: next, damaged, revision } = await store.listWithStatus()
+        if (!active() || serial.current !== id) return
+        displayed.current = revision
         const existing = new Map(next.map(work => [work.id, work]))
         set(next)
         setDamaged(damaged)
@@ -174,6 +188,7 @@ export function Workbench(props: CollectionProps) {
         fail('')
       } catch (e) {
         if (active() && serial.current === id) {
+          displayed.current = undefined
           originals.current.clear()
           set(undefined)
           setDamaged(0)
@@ -184,37 +199,24 @@ export function Workbench(props: CollectionProps) {
     },
     [authorize, active],
   )
-  React.useLayoutEffect(() => {
-    const target = dialog.current!
-    const old = document.activeElement
-    target.showModal()
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      dismiss.current()
-    }
-    document.addEventListener('keydown', escape, true)
-    return () => {
-      document.removeEventListener('keydown', escape, true)
-      target.close()
-      if (old instanceof HTMLElement && old.isConnected) old.focus({ preventScroll: true })
-    }
-  }, [])
   React.useEffect(() => {
     const changed = () => void refresh()
     const unsubscribe = connection.current!.subscribe(changed)
-    const visible = () => {
-      if (document.visibilityState === 'visible') changed()
-    }
-    document.addEventListener('visibilitychange', visible)
     void refresh(false)
     return () => {
       serial.current++
       unsubscribe()
-      document.removeEventListener('visibilitychange', visible)
     }
   }, [refresh, call, access])
+  // Own the visibility event here instead of also polling the store. A
+  // message draft has no list watcher, and equal revisions do not prove access.
+  React.useEffect(() => {
+    const visible = () => {
+      if (document.visibilityState === 'visible') void refresh('visible')
+    }
+    document.addEventListener('visibilitychange', visible)
+    return () => document.removeEventListener('visibilitychange', visible)
+  }, [refresh])
   React.useLayoutEffect(() => {
     const target = dialog.current!
     const restore = view.type === 'gallery' && returnToStage.current
@@ -258,7 +260,7 @@ export function Workbench(props: CollectionProps) {
     },
     [active, refresh],
   )
-  const viewer = { engine, catalog, call, read, verifyCopies }
+  const viewer = { engine, catalog, call, read, readPreview, verifyCopies }
   function open(work: Work) {
     const original = list?.find(w => w.id === work.id)
     if (original) show({ type: 'view', work: original })
@@ -341,6 +343,7 @@ export function Workbench(props: CollectionProps) {
   const invalid = draft && 'error' in draft && draft.error
   return (
     <dialog
+      data-folio-dialog=""
       className="vcp-collection"
       ref={dialog}
       aria-label={label}

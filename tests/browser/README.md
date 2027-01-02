@@ -16,8 +16,10 @@ npm run test:all
 ```
 
 - 前两条分别安装构建依赖和独立的浏览器测试依赖。macOS 只使用专用的 `chrome-headless-shell`。将 `CHROME_PATH` 设为该可执行文件的绝对路径，或把它放在 `PATH` 中。缺失或指向桌面 Chrome 时停止测试。启动参数包含 `--use-mock-keychain`、`--password-store=basic` 和 `--disable-sync`，无需创建或重置系统钥匙串。解压后的安装包已有生成文件，只需安装浏览器测试依赖并执行 `npm run test:all`。
-- `npm run verify` 先做严格类型检查，再从源码重建并逐字节对比交付物。改动源码后运行 `npm run format` 和 `npm run build`。完整构建会同步 KaTeX 字体和第三方声明。
-- `npm run test:all` 检查已构建的 JavaScript，执行 **Node 回归和 137 个无头浏览器场景**，Windows 上会额外检查设备名、目录联接和文件名大小写。Node 测试包含渲染器的真实浏览器检查、流式切分与改写、文档链接、样式、宿主接口、偏好写入、失败恢复、字体来源、数据联动、导入、来源定位、并发保存、冲突重试、实例隔离与存储上限。
+- `npm run verify` 先运行 `npm run typecheck`，再从源码重建并逐字节对比交付物，最后检查文件清单。改动源码后运行 `npm run format` 和 `npm run build`。完整构建会同步 KaTeX 字体和第三方声明。
+- `npm run test:all` 检查已构建的 JavaScript，执行 Node 回归和无头浏览器场景，Windows 上会额外检查设备名、目录联接和文件名大小写。Node 测试包含渲染器的真实浏览器检查、流式切分与改写、文档链接、样式、宿主接口、偏好写入、失败恢复、字体来源、数据联动、导入、来源定位、并发保存、冲突重试、实例隔离与存储上限。
+
+浏览器场景由 `tests/browser/run.mjs` 调度。可用逻辑核至少 8 个且内存上限达到 16 GiB 时，默认使用 4 个独立的 Chromium 进程。其余环境至少有 4 个可用逻辑核且内存上限达到 6 GiB 时使用 2 个进程，否则串行运行。每个场景使用独立页面和本地端口。可用环境变量 `FOLIO_BROWSER_JOBS` 指定 1 至 4 个进程，设为 `1` 可串行排查。实际场景数以本次运行的汇总为准。
 
 ## 工作室、备份和分享
 
@@ -115,7 +117,8 @@ npm run gallery -- --screenshots
 | ASSISTANTCOMPAT、MIXEDSLOTS、NATIVESTREAM | 仅识别官方助手中有明确标记的卡片，核对原生代码与图片节点、表格、相邻卡片、行回收、流式改写、中断恢复、关闭后重新开启渲染与卸载 |
 | CARDSCOPE、TRENDSTREAM | 复用行切换会话时清空表单和单次授权，趋势图与原始数据表切换时保留正确的展开状态 |
 | STREAM、PAGE、UPDATE、LIFECYCLE | 流式更新、完整文档、改写、清理 |
-| RECYCLE | 趋势图滚远时的等高占位、返回后的键盘读数，以及同卡多图、展开表格、手写折叠区、备用表格和表单的状态 |
+| RECYCLE | 离屏后的等高占位、返回后的键盘读数，折叠区初始状态和手动开合的区别，以及表单和脚本卡的保留条件 |
+| DRAFTCANCEL | 风格草稿停止生成后保留原稿，迟到的结果不覆盖编辑内容 |
 | TRUST、LOCAL、INERT、SCRIPTEXPORT | 脚本权限、消息来源、确认发送、停用与沙箱导出 |
 | STYLE、THEMES、TYPES、CATALOG、EXAMPLES、KEEP | 隔离样式、字体层次、19 套模板和 8 段实际文档样例、临时风格离屏保持 |
 | FREE | 三种自写版面与内联趋势图同时显示、按卡宽重排、无多余主题请求、键盘读数、单卡恢复及 HTML 和 PNG 导出 |
@@ -150,7 +153,7 @@ npm run gallery -- --screenshots
 | DIRECTORYLABELS、FOLIOCOLORS | 目录读数去重、对比原始标签、深浅色切换、主要控件和文本对比度 |
 | CHART、TREND | 正负条、目标、缺失、折线、实际时间、键盘与触控、窄屏和导出像素 |
 | CHARTGAPS | 漏写数值属性、显式空值与零值的区别，保留条形刻度、折线缺口、真实时间、原始表格、源码和 HTML 导出 |
-| MEDIA、FAMILIES、SVG、FONTS、MEDIAEXPORT | 多卡资源、九种图表、失败回退、内置字体及许可、自备字体加载与导出隔离、图文导出 |
+| MEDIA、FAMILIES、SVG、FONTS、FONTKEYS、MEDIAEXPORT | 多卡资源、九种图表、失败回退、内置字体及许可、字体搜索键盘操作、自备字体加载与导出隔离、图文导出 |
 | TOOLS、DOWNLOAD、RESTORE、PREFS、PRIVATEWINDOW | 源码、复制、文件、偏好恢复、连续写入、禁用浏览器存储 |
 
 设置好外部 `VCP_SHOTS` 后，`npm run gallery -- --screenshots` 会另行核对图鉴的 4 组筛选、源码折叠和 4 种窗口宽度。查看[示例说明](../../examples/README.md)及[架构](../../docs/architecture.md)。

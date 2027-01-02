@@ -1,44 +1,58 @@
+import { periodText as messages } from '../core/messages.ts'
 import { type Series, numeric } from '../core/series.ts'
-import { parseRecords, reconcileImport } from '../core/tabular.ts'
+import { type Column, parseRecords, reconcileImport, tableColumn } from '../core/tabular.ts'
 
 type Entry = Parameters<typeof reconcileImport>[1][number]
-const columns = ['期号', '图号', '项目', '本期', '单位', '指标', '时间坐标']
+
+// A wide header is user data. An item can literally be called "issue",
+// "label" or "value". Never fold its case or translate it into a column.
+function periodColumns(groups: Series[], header: string[]) {
+  if (header.some(key => !key) || new Set(header).size !== header.length) throw Error(messages.duplicate)
+  const fields = header.map(tableColumn)
+  const issueIndex = fields.indexOf('issue')
+  if (issueIndex === -1) throw Error(messages.issueHeader)
+  if (groups.length === 1 && header.length === groups[0].rows.length + 1) {
+    const labels = new Set(groups[0].rows.map(row => row.label.trim()))
+    const extra = header.filter(cell => !labels.has(cell))
+    if (extra.length === 1 && tableColumn(extra[0]) === 'issue')
+      return { issueIndex: header.indexOf(extra[0]), long: false, fields }
+  }
+  if (fields.lastIndexOf('issue') !== issueIndex) throw Error(messages.duplicate)
+  const long = fields.includes('label') && fields.includes('raw')
+  if (long && fields.includes(undefined)) throw Error(messages.invalidHeader)
+  if (long && new Set(fields).size !== fields.length) throw Error(messages.duplicate)
+  if (!long && groups.length !== 1) throw Error(messages.charts)
+  if (!long && header.length < 2) throw Error(messages.missingLabel)
+  return { issueIndex, long, fields }
+}
 
 // A batch declares every reading, including explicit blanks. Never infer a
 // missing column, add a label, or carry forward an unobserved period.
 export function parsePeriods(groups: Series[], text: string, first: number) {
   if (!groups.length || !Number.isSafeInteger(first) || first <= 0 || first > 999999999)
-    throw Error('请先确认上期期号和图表。')
+    throw Error(messages.first)
   const [header, ...rows] = parseRecords(text)
-  const issueIndex = header.indexOf('期号')
-  if (issueIndex === -1) throw Error('请使用含「期号」的表头。')
-  if (header.some(key => !key) || new Set(header).size !== header.length)
-    throw Error('列名为空或重复，请检查表头。')
-  const long = header.includes('项目') && header.includes('本期')
-  if (long && header.some(key => !columns.includes(key)))
-    throw Error('请检查表头。支持 ' + columns.join('、') + '。')
-  if (!long && groups.length !== 1) throw Error('多图时请提供期号、图号、项目和本期四列。')
-  if (!long && header.length < 2) throw Error('请在期号后填写图表项目名。')
+  const { issueIndex, long, fields } = periodColumns(groups, header)
   const periods = new Map<number, Entry[][]>()
   for (const [i, row] of rows.entries()) {
-    if (row.length !== header.length) throw Error('第 ' + (i + 2) + ' 行列数与表头不一致。')
-    if (!/^[1-9]\d{0,8}$/.test(row[issueIndex])) throw Error('第 ' + (i + 2) + ' 行期号无效。')
+    if (row.length !== header.length) throw Error(messages.width(i + 2))
+    if (!/^[1-9]\d{0,8}$/.test(row[issueIndex])) throw Error(messages.issue(i + 2))
     const issue = Number(row[issueIndex])
-    if (!long && periods.has(issue)) throw Error('第 ' + issue + ' 期重复。')
+    if (!long && periods.has(issue)) throw Error(messages.repeatedIssue(issue))
     const charts: Entry[][] = periods.get(issue) || groups.map(() => [])
     periods.set(issue, charts)
-    if (periods.size > 24) throw Error('每批最多 24 期。')
+    if (periods.size > 24) throw Error(messages.limit)
     if (long) {
-      const cell = (key: string) => row[header.indexOf(key)]
-      const chart = cell('图号') ?? (groups.length === 1 ? '1' : '')
+      const cell = (key: Column) => row[fields.indexOf(key)]
+      const chart = cell('chart') ?? (groups.length === 1 ? '1' : '')
       const target = charts[Number(chart) - 1]
-      if (!/^[1-9]\d*$/.test(chart) || !target) throw Error('第 ' + (i + 2) + ' 行请填写有效图号，从 1 开始。')
+      if (!/^[1-9]\d*$/.test(chart) || !target) throw Error(messages.chart(i + 2))
       target.push({
-        label: cell('项目'),
-        raw: cell('本期'),
-        unit: cell('单位'),
-        metric: cell('指标'),
-        time: cell('时间坐标'),
+        label: cell('label'),
+        raw: cell('raw'),
+        unit: cell('unit'),
+        metric: cell('metric'),
+        time: cell('time'),
       })
     } else {
       header.forEach((label, j) => {
@@ -46,23 +60,20 @@ export function parsePeriods(groups: Series[], text: string, first: number) {
       })
     }
   }
-  if (!periods.size) throw Error('请在表头下填写数据。')
+  if (!periods.size) throw Error(messages.noRows)
   return [...periods]
     .sort(([a], [b]) => a - b)
     .map(([issue, charts], index) => {
-      if (issue !== first + index)
-        throw Error('请从第 ' + first + ' 期开始，连续填写期号。缺少第 ' + (first + index) + ' 期。')
+      if (issue !== first + index) throw Error(messages.gap(first, first + index))
       return {
         issue,
         groups: groups.map((group, i) => {
           const plan = reconcileImport(group, charts[i])
-          const place = '第 ' + issue + ' 期 · 图 ' + (i + 1) + ' · '
+          const place = messages.place(issue, i + 1)
           const conflict = plan.conflicts[0]
           if (conflict) throw Error(place + conflict.label + ' ' + conflict.reason)
-          if (plan.additions.length)
-            throw Error(place + '无法匹配项目「' + plan.additions[0].label + '」。如需新增，请先单期编辑。')
-          if (plan.missing.length)
-            throw Error(place + '缺少项目「' + plan.missing[0].label + '」。缺测请保留项目并留空读数。')
+          if (plan.additions.length) throw Error(place + messages.added(plan.additions[0].label))
+          if (plan.missing.length) throw Error(place + messages.missing(plan.missing[0].label))
           const rows = group.rows.slice()
           for (const { index, raw } of plan.matches)
             rows[index] = { ...rows[index], raw, value: raw ? numeric(raw) : null }

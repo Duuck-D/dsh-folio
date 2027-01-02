@@ -1,6 +1,7 @@
 import { validateRegion, validateSuggestion, type Region, type Suggestion } from '../core/revision.ts'
 import { bareChart } from '../core/segments.ts'
-import { readSeries, timeAxis } from '../core/series.ts'
+import { timeAxis } from '../core/series.ts'
+import { readSeries } from '../renderer/read-series.ts'
 
 export type Target = { id: string; label: string; region: Region }
 
@@ -30,7 +31,7 @@ function words(element: Element, title: boolean) {
   return leaf
 }
 
-function paint(value: string | null) {
+export function hexColor(value: string | null) {
   const raw = value?.trim()
   if (!raw) return
   if (/^#[\da-f]{6}$/i.test(raw)) return raw.toUpperCase()
@@ -80,7 +81,7 @@ function palette(svg: Element, replacements?: Map<string, string>) {
     const style = (node as SVGElement).style
     for (const property of ['fill', 'stroke', 'stop-color']) {
       const inline = style.getPropertyValue(property)
-      const value = paint(inline || node.getAttribute(property))
+      const value = hexColor(inline || node.getAttribute(property))
       if (!value) continue
       const color = replacements?.get(value)
       if (color && value !== color) {
@@ -239,6 +240,43 @@ export function markRegions(root: HTMLElement, items: Target[]) {
   return copy.outerHTML
 }
 
+function paintClass(root: HTMLElement, element: Element, sheet: HTMLStyleElement) {
+  const style = (element as HTMLElement).style
+  return Array.from(element.classList).find(
+    cls =>
+      /^folio-paint-\d+$/.test(cls) &&
+      style.getPropertyValue('--' + cls + '-ink') &&
+      sheet.textContent?.includes('#vcp-root .' + cls + ' ') &&
+      root.querySelectorAll('.' + cls).length === 1,
+  )
+}
+
+// Older cards only have rules for the original chart type. Keep the generated
+// class and add the missing rules once, including when a chart is converted
+// without a new color selection.
+function addChartRules(sheet: HTMLStyleElement, name: string, trend: boolean) {
+  const key = '--' + name
+  const scope = '#vcp-root .' + name
+  if (sheet.textContent?.includes(scope + (trend ? ' [data-folio-graph]' : ' [data-folio-fill]'))) return false
+  const css = trend
+    ? `
+${scope} [data-folio-graph] > svg > path{stroke:var(${key}-ink)!important}
+${scope} [data-folio-point]{background:var(${key}-fill)!important}
+${scope} [data-folio-graph]{background-image:var(${key}-wash,none)!important}`
+    : `
+${scope} [data-folio-fill]{background:var(${key}-fill)!important}
+${scope} [data-folio-fill][data-negative]{background:repeating-linear-gradient(-45deg,var(${key}-ink) 0 4px,transparent 4px 6px)!important}`
+  sheet.append(css)
+  return true
+}
+
+export function syncChartPaint(root: HTMLElement, element: HTMLElement) {
+  const sheet = root.querySelector('style')
+  if (!sheet) return
+  const name = paintClass(root, element, sheet)
+  if (name) addChartRules(sheet, name, element.hasAttribute('data-folio-trend'))
+}
+
 type ChartSuggestion = Extract<Suggestion, { kind: 'chart' }>
 function colorChart(root: HTMLElement, element: Element, { color, variant }: ChartSuggestion) {
   // Adding this chart's first style must not drop the automatic
@@ -248,14 +286,7 @@ function colorChart(root: HTMLElement, element: Element, { color, variant }: Cha
   // even after editing an existing variation many times.
   const style = (element as HTMLElement).style
   const sheet = root.querySelector('style') || root.ownerDocument.createElement('style')
-  let name = Array.from(element.classList).find(
-    cls =>
-      /^folio-paint-\d+$/.test(cls) &&
-      style.getPropertyValue('--' + cls + '-ink') &&
-      sheet.textContent?.includes('#vcp-root .' + cls + ' ') &&
-      root.querySelectorAll('.' + cls).length === 1,
-  )
-  const fresh = !name
+  let name = paintClass(root, element, sheet)
   if (!name) {
     const used = new Set(root.outerHTML.match(/folio-paint-\d+/g))
     let n = 1
@@ -269,23 +300,12 @@ function colorChart(root: HTMLElement, element: Element, { color, variant }: Cha
   const wash =
     variant === 'gradient' ? `linear-gradient(transparent,color-mix(in srgb,${color} 12%,transparent))` : 'none'
   const key = '--' + name
-  if (style.getPropertyValue(key + '-ink') === ink && style.getPropertyValue(key + '-fill') === fill)
+  const added = addChartRules(sheet, name, element.hasAttribute('data-folio-trend'))
+  if (!added && style.getPropertyValue(key + '-ink') === ink && style.getPropertyValue(key + '-fill') === fill)
     throw Error('建议与图表原配色相同，请换个要求重试。')
   style.setProperty(key + '-ink', ink)
   style.setProperty(key + '-fill', fill)
-  const trend = element.hasAttribute('data-folio-trend')
-  if (trend) style.setProperty(key + '-wash', wash)
-  if (!fresh) return
-  const scope = '#vcp-root .' + name
-  const css = trend
-    ? `
-${scope} [data-folio-graph] > svg > path{stroke:var(${key}-ink)!important}
-${scope} [data-folio-point]{background:var(${key}-fill)!important}
-${scope} [data-folio-graph]{background-image:var(${key}-wash)!important}`
-    : `
-${scope} [data-folio-fill]{background:var(${key}-fill)!important}
-${scope} [data-folio-fill][data-negative]{background:repeating-linear-gradient(-45deg,var(${key}-ink) 0 4px,transparent 4px 6px)!important}`
-  sheet.append(css)
+  style.setProperty(key + '-wash', wash)
   if (!sheet.parentElement) root.prepend(sheet)
 }
 
@@ -302,6 +322,13 @@ export function renderRegion(root: HTMLElement, target: Target, suggestion: Sugg
     node.data = node.data.replace(/\S[\s\S]*\S|\S/u, () => change.text)
   }
   return copy.outerHTML
+}
+
+// Read the inert source for control state. Only clone it when committing an edit.
+export function selectionElement(root: HTMLElement, target: Target) {
+  const entry = positions.get(target)
+  if (!entry || entry.source.root !== root) throw Error('卡片已更新，请重新选择区域。')
+  return entry.element as HTMLElement | SVGElement
 }
 
 // Layout controls share the target's checked position with local edits.

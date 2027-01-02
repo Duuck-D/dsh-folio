@@ -39,7 +39,7 @@ async function device(t) {
     const old = process.env.DSH_HOME
     process.env.DSH_HOME = home
     const stops = []
-    let dispatch
+    let dispatch, assemble
     let accountQueries = 0
     const services = {
       settings: {},
@@ -65,6 +65,13 @@ async function device(t) {
           return services[name]
         },
         effect: setup => stops.push(setup()),
+        on(event, fn) {
+          assert.equal(event, 'system-prompt/assemble')
+          assemble = fn
+          return () => {
+            assemble = undefined
+          }
+        },
         inject: (_, setup) =>
           setup({
             connection: {
@@ -101,7 +108,7 @@ async function device(t) {
           rpc('vault-commit', { ...auth, request: { revision, changes } }),
       }
     }
-    return { ...connect(), connect, services, close, home, accountQueries: () => accountQueries }
+    return { ...connect(), assemble, connect, services, close, home, accountQueries: () => accountQueries }
   }
 }
 
@@ -297,4 +304,34 @@ test('两个服务实例争抢同一版本时整批只提交一次，重启后�
   assert.deepEqual(await restarted.read(current), saved(name, 2))
   assert.deepEqual(await restarted.commit(current, 1, put('过期')), { revision: 2, conflict: true })
   assert.deepEqual(await restarted.read(current), saved(name, 2))
+})
+
+test('自定义托管会话在主机重启和冷历史中仍受限，其他实例不受影响，正常组装后恢复', async t => {
+  const start = await device(t)
+  const host = await start()
+  const sessionId = 'custom-private-session'
+  const context = { session: { id: sessionId, header: { agentPreset: 'standard' } } }
+  await host.assemble({}, context, async () => ({ sections: [], contexts: [{ name: 'aurabot-context' }] }))
+  host.close()
+
+  const cold = async open => {
+    const instance = await open()
+    instance.services.sessionQuery = {
+      observeSession: async id => ({ header: { id, agentPreset: 'standard' }, [Symbol.dispose]() {} }),
+    }
+    return instance
+  }
+  const other = await cold(await device(t))
+  await other.access(sessionId)
+  const next = await cold(start)
+  assert.deepEqual(await next.rpc('reuse-access', { sessionId }), { blocked: true })
+  const auth = await next.access()
+  assert.deepEqual(await next.read(auth), empty)
+  forbidden(await next.read({ ...auth, sessionId }))
+  await next.assemble({}, context, async () => ({ sections: [], contexts: [] }))
+  await next.access(sessionId)
+  assert.deepEqual(await next.read(auth), empty)
+  next.close()
+  const reopened = await cold(start)
+  await reopened.access(sessionId)
 })

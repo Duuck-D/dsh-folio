@@ -4,8 +4,8 @@
   const library = name => find('[data-library="' + name + '"]')
   const album = name => find('[data-album="' + name + '"]')
   const tile = n => find('.fl-tile[data-issue="' + n + '"] [data-library=pick]')
-  const ready = () => until(() => album('preview') && album('html')?.disabled === false)
-  async function prepare(count = 2) {
+  const ready = () => until(() => album('preview') && album('html')?.disabled === false, 10000)
+  async function prepare(count = 2, rich = false) {
     const whale = await sample()
     const app = await mount(whale)
     const store = await window.__reuseFixture.storeFor()
@@ -29,9 +29,18 @@
       const untrusted =
         '<script>window.__albumSent=true</script><input value="私有表单">' +
         '<img src="https://example.invalid/private.png"><button onclick="input(1)">不能发送</button>'
+      // The green stripe is visible in the actual raster only after all three
+      // local resources have settled. Nothing relies on the original live DOM.
+      const media = rich
+        ? '<style>#vcp-root:has(.katex):has(.mermaid svg):has([data-vcp-color-done]) .night{border-top:16px solid rgb(28,162,64)}</style>' +
+          '<div data-vcp-preset="wabi_sabi"><p>$$a^2+b^2$$</p>' +
+          '<pre class="language-mermaid">graph LR\nA[出发]-->B[投递]\nclick A "https://example.invalid/map"</pre></div>'
+        : ''
+      // The first item moves to the last chapter before export.
+      const longCard = rich && i === 0 ? '<div style="height:5300px"></div>' : ''
       const html = whale
         .replace('data-folio-issue="12"', 'data-folio-issue="' + issue + '"')
-        .replace('<details>', untrusted + '<details>')
+        .replace('<details>', () => untrusted + media + longCard + '<details>')
         .replace('data-value="68"', 'data-value="' + (68 + i) + '"')
       await store.add(work, { source: html, override: '', page: false, streaming: false })
       items.push(work)
@@ -63,24 +72,33 @@
       rows.length === 14 &&
       rows.every((row, i) => binary.startsWith(i + 1 + ' 0 obj\n', Number(row.slice(0, 10))))
     const images = [...binary.matchAll(/\/Filter \/DCTDecode \/Length (\d+) >>\nstream\n/g)]
+    const last = [...binary.matchAll(/\/Subtype \/Image \/Width (\d+) \/Height (\d+)/g)].at(-1)
     const first = images[0]
     const start = first.index + first[0].length
     const cover = await pixels(blob.slice(start, start + Number(first[1]), 'image/jpeg'))
+    const chapter = images[2]
+    const page = chapter.index + chapter[0].length
+    const rendered = await pixels(blob.slice(page, page + Number(chapter[1]), 'image/jpeg'))
+    const stripe = rendered.read(840, 292).split(',').map(Number)
     const color = cover.read(16, 16).split(',').map(Number)
     return (
       valid &&
       images.length === 4 &&
+      Number(last[2]) > 8192 &&
+      Number(last[2]) <= 16384 &&
+      Number(last[1]) * Number(last[2]) <= 16_000_000 &&
       binary.includes('/Count 4') &&
       binary.includes('/Dest [9 0 R /Fit]') &&
       cover.width === 1680 &&
       cover.height === 2376 &&
+      [28, 162, 64].every((v, i) => Math.abs(stripe[i] - v) < 5) &&
       [247, 213, 196].every((v, i) => Math.abs(color[i] - v) < 5)
     )
   }
 
   async function exports() {
     const files = captureFiles()
-    const { store, methods } = await prepare()
+    const { store, methods, items } = await prepare(2, true)
     const baseline = JSON.stringify(await store.list())
     const title = '小鲸来信'
     const chapter = '新篇 <海风> & 旧事'
@@ -118,6 +136,19 @@
       doc.querySelector('meta[http-equiv]').content.includes("script-src 'none'") &&
       !doc.querySelector('script,button,iframe') &&
       !/private.png|私有表单|不分享来源|不分享标签|分类仅本机|__albumSent/.test(text)
+    const rich =
+      [...doc.querySelectorAll('.card')].every(
+        ({ shadowRoot: root }) =>
+          root.querySelector('.katex .katex-html') &&
+          root.querySelector('.mermaid svg')?.textContent.includes('投递') &&
+          root.querySelector('[data-vcp-color-done]')?.style.getPropertyValue('--vcp-base') &&
+          !root.querySelector('.vcp-mermaid-toolbar,a[href],a[target],button,script'),
+      ) &&
+      !text.includes('example.invalid') &&
+      !text.includes('/dsh-folio/') &&
+      doc.querySelectorAll('[data-folio-licenses]').length === 1 &&
+      (text.match(/data:font\/woff2;base64,/g) || []).length === 20 &&
+      (await doc.fonts.load('16px FolioKaTeX_Main')).length > 0
     const begin = current(1) && !current(2)
     doc.querySelector('.cover nav a').click()
     await until(() => current(2))
@@ -141,6 +172,18 @@
     URL.revokeObjectURL(url)
     album('expanded').click()
     await ready()
+    const api = await import('/dsh-folio/vendor/folio-export.js')
+    const engine = await import('/dsh-folio/vendor/folio-render.js')
+    const pictures = await api.posterCards(
+      { items, read: w => store.read(w), engine, signal: new AbortController().signal },
+      true,
+      () => {},
+    )
+    const poster = await pixels(
+      (await api.posterPng([...pictures.values()], 0, new AbortController().signal)).blob,
+    )
+    const pngMedia =
+      poster.read(Math.round(poster.width / 2), Math.floor((8 * poster.width) / 760)) === '28,162,64,255'
     const pdf = await file('pdf')
     const validPdf =
       pdf.filename === title + '.pdf' && pdf.blob.type === 'application/pdf' && (await readPdf(pdf.blob))
@@ -169,13 +212,17 @@
           safe && html.filename === title + '.html',
         '独立 HTML 真实打开并依次从封面、目录进入章节，翻页与页码正确': begin && paged,
         '同名 SVG 与图表隔离，展开回信不修改原卡': isolated && opened,
-        'PDF 含四页、可点击目录、有效交叉引用和真实封面像素': validPdf,
+        'HTML 两章内的公式、图表和配色可离线查看，移除图表链接并共享一套授权字体': rich,
+        '长图在配色、公式和 Mermaid 就绪后截图': pngMedia,
+        'PDF 含四页、可点击目录、有效交叉引用、真实封面与渲染完成的正文像素': validPdf,
         '可移除封面、目录及页码，默认展开折叠内容': optional,
         '导出不调用模型、不改作品，返回后沿用排序': stable && files.length === 3,
       },
       {
         files: files.map(f => [f.filename, f.blob.size]),
         safe,
+        rich,
+        pngMedia,
         order,
         indexed,
         begin,

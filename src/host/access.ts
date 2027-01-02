@@ -1,5 +1,5 @@
 import type { Methods } from '../core/model.ts'
-import type { Route } from './draft.ts'
+import type { Route } from './generation.ts'
 import { forAuraBot, isBotPreset, type Audience, type Presets } from './audience.ts'
 
 type Agent = NonNullable<Audience['agent']> & { model?: { current(): Route | undefined } }
@@ -52,18 +52,21 @@ function identifier(value: unknown): value is string {
 
 // Do not resolveAgent(), attach to a session, or assemble prompts to check
 // audience. A cold history exposes its recorded preset as a read-only projection.
-export function accessFor(ctx: AccessHost, managed: Set<string>, signal: AbortSignal, libraryId: () => string) {
+export function accessFor(
+  ctx: AccessHost,
+  signal: AbortSignal,
+  libraryFor: (id: string) => string | undefined,
+) {
   return async (id: unknown, revision?: RevisionAccess, transport?: AbortSignal): Promise<Result> => {
     const request = revision?.signal ?? transport ?? signal
     if (signal.aborted || request.aborted || !identifier(id) || id === '.' || id === '..' || /[\\/]/.test(id))
       return { blocked: true }
     const agent = () => ctx.get('agents')?.get(id)
     const blocked = (current?: Agent) =>
-      managed.has(id) ||
-      (!!current &&
-        (current.session?.id !== id ||
-          (current.session.header?.id !== undefined && current.session.header.id !== id) ||
-          forAuraBot({ agent: current }, () => ctx.get('agentPresets'))))
+      !!current &&
+      (current.session?.id !== id ||
+        (current.session.header?.id !== undefined && current.session.header.id !== id) ||
+        forAuraBot({ agent: current }, () => ctx.get('agentPresets')))
     const active = agent()
     if (blocked(active)) return { blocked: true }
     // Snapshot the selection before looking up any cold session.
@@ -93,6 +96,7 @@ export function accessFor(ctx: AccessHost, managed: Set<string>, signal: AbortSi
       revision.changed = !sameRoute(selected, latest)
       revision.route = selected
     }
-    return { blocked: false, libraryId: libraryId() }
+    const libraryId = libraryFor(id)
+    return libraryId ? { blocked: false, libraryId } : { blocked: true }
   }
 }

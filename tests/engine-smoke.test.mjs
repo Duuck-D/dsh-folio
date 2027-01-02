@@ -50,7 +50,7 @@ async function exercise() {
   ok(getComputedStyle(guarded).borderRadius==='25px'&&getComputedStyle(host).display==='block'&&getComputedStyle(get('.local')).fontSize==='26px','author styles stay local')
   const bars='<div id="vcp-root"><div data-folio-bars="次">'+['-5','0','15',''].map((v,i)=>'<span data-value="'+v+'">'+i+'</span>').join('')+'</div></div>'
   await show(bars)
-  ok(snapshot.theme==='青瓷蓝','bare charts retain the default theme')
+  ok(snapshot.theme==='青瓷蓝'&&snapshot.themeState==='ready','bare charts retain the default theme')
   const widths=()=>[...host.shadowRoot.querySelectorAll('[data-folio-fill]')].map(el=>[el.style.left,el.style.width].join('/')).join(',')
   ok(widths()==='0%/25%,25%/0%,25%/75%,25%/0%','signed magnitude and zero baseline '+widths())
   ok(get('[data-folio-value][aria-label]')?.textContent==='—','missing is not zero')
@@ -99,7 +99,16 @@ async function exercise() {
   await show('<div id="vcp-root" data-vcp-style="青瓷蓝"><h2>直接点名</h2></div>')
   ok(snapshot.theme==='青瓷蓝'&&getComputedStyle(get('#vcp-root')).backgroundColor==='rgb(247, 242, 235)','explicit style by name')
   await show('<div id="vcp-root"><p>无标识的卡片</p></div>')
-  ok(!snapshot.theme&&!getComputedStyle(get('#vcp-root')).getPropertyValue('--vcp-accent'),'unmarked card keeps original styles')
+  ok(!snapshot.theme&&snapshot.themeState==='none'&&!getComputedStyle(get('#vcp-root')).getPropertyValue('--vcp-accent'),'unmarked card keeps original styles')
+  const unmapped='<div id="vcp-root" data-vcp-style="unknown-theme">测试</div>'
+  surface.update({source:unmapped,page:false,streaming:false,override:''})
+  await surface.settle()
+  ok(snapshot.themeState==='unavailable'&&!snapshot.theme,'missing catalog is retryable')
+  await show(unmapped)
+  ok(snapshot.themeState==='unknown'&&!snapshot.theme,'unknown preset is distinct from a missing catalog')
+  surface.update({source:unmapped,page:false,streaming:false,override:'',catalog,personal:{label:'未匹配风格',css:'p{color:red}'}})
+  await surface.settle()
+  ok(snapshot.themeState==='ready'&&snapshot.theme==='未匹配风格','user names cannot masquerade as a failed load')
   const linked = '<div id="vcp-root" data-folio-issue="12"><h2 data-folio-bind="issue">未知期号</h2>'+
     '<div data-folio-bars="件" data-folio-metric="数量" data-folio-key="first" data-folio-aggregate="sum">'+
     '<span data-value="2.00" data-previous="1.9">甲</span><span data-value="" data-previous="9">乙</span></div>'+

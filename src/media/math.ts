@@ -12,7 +12,6 @@ const delimiters = [
   ['$$', '$$', true],
   ['\\[', '\\]', true],
   ['\\(', '\\)', false],
-  ['$', '$', false],
   ...['align', 'align*', 'equation', 'equation*', 'gather', 'gather*'].map(env => [
     '\\begin{' + env + '}',
     '\\end{' + env + '}',
@@ -23,7 +22,6 @@ const delimiters = [
 export function render(root: HTMLElement) {
   autoRender(root, {
     delimiters,
-    ignoredClasses: ['mermaid', 'katex'],
     throwOnError: false,
     trust: false,
     maxExpand: 500,

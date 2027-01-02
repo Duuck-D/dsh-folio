@@ -1,50 +1,10 @@
 import { download, nameFor } from '../core/tasks.ts'
-import { fontRoot, included } from '../core/typefaces.ts'
+import { embedFonts } from './fonts.ts'
 import fontNotices from '../../licenses/FONT-NOTICES.txt'
 import { capturePng, framePng } from './capture.ts'
 import { escape, notices } from './notices.ts'
 export { frameDocument } from './frame.ts'
 export { posterCards, posterPng } from './poster.ts'
-
-async function toURL(url: string) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(6500) })
-  if (!res.ok || res.redirected) throw Error('字体不可用')
-  if (url.startsWith(fontRoot) && res.headers.get('X-Folio-Bundled') !== '1')
-    throw Error('导出时只能嵌入画页内置字体')
-  const data = await res.arrayBuffer()
-  if (data.byteLength > 16 * 1024 * 1024) throw Error('字体过大')
-  return new Promise<string>((resolve, reject) => {
-    const file = new FileReader()
-    file.onerror = reject
-    file.onload = () => resolve(String(file.result))
-    file.readAsDataURL(new Blob([data], { type: 'font/woff2' }))
-  })
-}
-
-async function embedFonts(css: string) {
-  const font = /url\(\s*(['"]?)(\/dsh-folio\/(?:fonts\/[\w-]+|vendor\/fonts\/KaTeX_[\w-]+)\.woff2)\1\s*\)/g
-  const urls = new Set(
-    Array.from(css.matchAll(font), m => m[2]).filter(
-      path => path.startsWith('/dsh-folio/vendor/fonts/') || included.test(path.slice(fontRoot.length)),
-    ),
-  )
-  const assets = new Map<string, string>()
-  await Promise.all(
-    [...urls].map(async url => {
-      try {
-        assets.set(url, await toURL(url))
-      } catch {
-        /* Fall back to the system font. */
-      }
-    }),
-  )
-  return {
-    // A missing asset or a same-name mounted font must not leave a live host URL behind.
-    css: css.replace(font, (_all, _q, url) => (assets.has(url) ? 'url(' + assets.get(url) + ')' : 'local("")')),
-    skipped: assets.size !== urls.size,
-    licensed: assets.size > 0 || css.includes('FolioKaTeX_'),
-  }
-}
 
 function copyState(source: HTMLElement) {
   const copy = source.cloneNode(true) as HTMLElement
@@ -91,17 +51,24 @@ function standalone(
     '</body></html>'
   )
 }
-async function styles(shadow: ShadowRoot, kind: 'png' | 'html') {
-  const layers = shadow.querySelectorAll<HTMLStyleElement>('style[data-folio-layer]')
-  const css = Array.from(layers)
-    .filter(
-      el =>
-        el.dataset.folioLayer !== 'controls' &&
-        (kind !== 'png' || ['media', 'personal-fonts'].includes(el.dataset.folioLayer || '')),
-    )
-    .map(s => s.textContent)
-    .join('\n')
-  return embedFonts(css)
+// Only the renderer owns these two top-level layers. Never promote an
+// author's rule from a card (or an SVG style with a matching attribute).
+function styles(shadow: ShadowRoot, kind: 'png' | 'html', faces: Set<string>) {
+  const sheets: string[] = []
+  for (const el of shadow.children) {
+    if (!(el instanceof HTMLStyleElement)) continue
+    const name = el.dataset.folioLayer
+    if (!name || name === 'controls') continue
+    let css = el.textContent || ''
+    if (name === 'media' || name === 'personal-fonts') {
+      css = css.replace(/@font-face\s*\{[^}]*\}/g, rule => {
+        faces.add(rule)
+        return ''
+      })
+    } else if (kind === 'png') continue
+    sheets.push(css)
+  }
+  return sheets.join('\n')
 }
 
 export async function save(
@@ -130,15 +97,18 @@ export async function save(
       })
     }
   } else if (shadow && root) {
-    const embedded = await styles(shadow, kind)
+    const faces = new Set<string>()
+    const rules = styles(shadow, kind, faces)
+    const embedded = await embedFonts([...faces].join('\n'), signal)
+    const css = embedded.css + '\n' + rules
     if (signal.aborted) return false
     skipped = embedded.skipped
     if (kind === 'png') {
-      const output = await capturePng(root, embedded.css)
+      const output = await capturePng(root, css)
       file = output.blob
       skipped ||= output.skipped
     } else {
-      file = new Blob([standalone(title, copyState(root), embedded.css, { licensed: embedded.licensed })], {
+      file = new Blob([standalone(title, copyState(root), css, { licensed: embedded.licensed })], {
         type: 'text/html;charset=utf-8',
       })
     }
@@ -157,22 +127,26 @@ export async function save(
 type Panel = { host: HTMLElement; title: string }
 export async function savePair(panels: Panel[], kind: 'png' | 'html', caption: string, signal: AbortSignal) {
   const title = caption.trim() || '画页'
-  let skipped = false
-  let licensed = false
+  // One export, one set of declarations and one fetch per asset. Nothing is
+  // shared across downloads, so a changed font source is always revalidated.
+  const faces = new Set<string>()
+  const cards = panels.map(({ host, title }) => {
+    const shadow = host.shadowRoot
+    const root = shadow?.getElementById('vcp-root')
+    if (!shadow || !root) throw Error('原卡尚未就绪')
+    return { root, title, rules: styles(shadow, kind, faces) }
+  })
+  const embedded = await embedFonts([...faces].join('\n'), signal)
+  if (signal.aborted) return false
+  let skipped = embedded.skipped
   const html: string[] = []
   const pictures: ImageBitmap[] = []
   const stacked = panels[0].host.getBoundingClientRect().top < panels[1].host.getBoundingClientRect().top - 20
   try {
-    for (const { host, title } of panels) {
-      const shadow = host.shadowRoot
-      const root = shadow?.getElementById('vcp-root')
-      if (!shadow || !root) throw Error('原卡尚未就绪')
-      const embedded = await styles(shadow, kind)
+    for (const { root, title, rules } of cards) {
       if (signal.aborted) return false
-      skipped ||= embedded.skipped
       if (kind === 'html') {
-        licensed ||= embedded.licensed
-        const css = embedded.css.replace(/<\/style/gi, '\\3c /style')
+        const css = rules.replace(/<\/style/gi, '\\3c /style')
         html.push(
           '<article><h2>' +
             escape(title) +
@@ -183,7 +157,7 @@ export async function savePair(panels: Panel[], kind: 'png' | 'html', caption: s
             '</div></template></div></article>',
         )
       } else {
-        const output = await capturePng(root, embedded.css)
+        const output = await capturePng(root, embedded.css + '\n' + rules)
         if (signal.aborted) return false
         skipped ||= output.skipped
         pictures.push(await createImageBitmap(output.blob))
@@ -196,8 +170,9 @@ export async function savePair(panels: Panel[], kind: 'png' | 'html', caption: s
               standalone(
                 title,
                 '<main>' + html.join('') + '</main>',
-                'body{background:#f1f5f5;color:#1c2c34;font:14px/1.6 system-ui}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:16px}article{display:block;background:white;border-radius:12px;padding:16px;overflow:auto}h2{overflow-wrap:anywhere;font-size:16px;margin:0 0 16px;color:#12695f}@media(max-width:720px){main{grid-template-columns:minmax(0,1fr)}}',
-                { licensed },
+                embedded.css +
+                  '\nbody{background:#f1f5f5;color:#1c2c34;font:14px/1.6 system-ui}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:16px}article{display:block;background:white;border-radius:12px;padding:16px;overflow:auto}h2{overflow-wrap:anywhere;font-size:16px;margin:0 0 16px;color:#12695f}@media(max-width:720px){main{grid-template-columns:minmax(0,1fr)}}',
+                { licensed: embedded.licensed },
               ),
             ],
             { type: 'text/html;charset=utf-8' },
@@ -222,22 +197,26 @@ async function combine(images: ImageBitmap[], panels: Panel[], stacked: boolean)
   const canvas = document.createElement('canvas')
   canvas.width = Math.ceil(width * scale)
   canvas.height = Math.ceil(height * scale)
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw Error('浏览器无法合并图片')
-  ctx.scale(scale, scale)
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, width, height)
-  ctx.font = '600 28px system-ui, sans-serif'
-  let x = gap,
-    y = gap
-  for (const [i, img] of images.entries()) {
-    ctx.fillStyle = i ? '#096c62' : '#53667a'
-    ctx.fillText(panels[i].title, x, y + 40, img.width)
-    ctx.drawImage(img, x, y + label)
-    if (stacked) y += img.height + gap + label
-    else x += img.width + gap
+  try {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw Error('浏览器无法合并图片')
+    ctx.scale(scale, scale)
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, width, height)
+    ctx.font = '600 28px system-ui, sans-serif'
+    let x = gap,
+      y = gap
+    for (const [i, img] of images.entries()) {
+      ctx.fillStyle = i ? '#096c62' : '#53667a'
+      ctx.fillText(panels[i].title, x, y + 40, img.width)
+      ctx.drawImage(img, x, y + label)
+      if (stacked) y += img.height + gap + label
+      else x += img.width + gap
+    }
+    const file = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+    if (!file) throw Error('浏览器无法生成图片')
+    return file
+  } finally {
+    canvas.width = canvas.height = 0
   }
-  const file = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
-  if (!file) throw Error('浏览器无法生成图片')
-  return file
 }

@@ -202,8 +202,38 @@ export async function withPage(cdp, fn) {
       pending.set(id, { resolve, reject, timer })
       ws.send(JSON.stringify({ id, method, params }))
     })
+  // Page.navigate may resolve before the new execution context exists. Match the
+  // document's own loader, even if its event arrives before the command reply.
+  let documentReady
+  async function navigate(url) {
+    await send('Page.setLifecycleEventsEnabled', { enabled: true })
+    let timer, loaderId
+    const seen = new Set()
+    const { promise, resolve } = Promise.withResolvers()
+    documentReady = event => {
+      if (event.name !== 'DOMContentLoaded') return
+      seen.add(event.loaderId)
+      if (loaderId === event.loaderId) resolve()
+    }
+    try {
+      const page = await send('Page.navigate', { url })
+      if (page.errorText || !page.loaderId) throw Error(page.errorText || 'Missing page loader')
+      loaderId = page.loaderId
+      if (seen.has(loaderId)) return
+      await Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error('DOMContentLoaded timeout')), 10000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+      documentReady = undefined
+    }
+  }
   ws.onmessage = ev => {
     const msg = JSON.parse(ev.data)
+    if (msg.method === 'Page.lifecycleEvent') documentReady?.(msg.params)
     const p = pending.get(msg.id)
     if (!p) return
     pending.delete(msg.id)
@@ -224,7 +254,7 @@ export async function withPage(cdp, fn) {
       ws.onerror = () => reject(new Error('Chrome WebSocket failed'))
     })
     await send('Page.enable')
-    const result = await fn({ send, evaluate })
+    const result = await fn({ send, evaluate, navigate })
     completed = true
     return result
   } finally {

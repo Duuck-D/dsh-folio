@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { themeText } from '../core/messages.ts'
 import type { Catalog, Report, Runtime, RenderModule, ExportModule } from '../core/ports.ts'
 import { bareChart, needsScript, requestedTheme } from '../core/segments.ts'
 import { errorText, type Call, type PersonalTheme } from '../core/model.ts'
@@ -84,18 +85,19 @@ function ThemeMenu({ anchor, current, onClose, select, call }: MenuProps) {
     }
   }, [call])
   return (
-    <div ref={popup} className="vcp-popup vcp-picker" aria-label="临时换肤" role="group">
-      <strong>只更改这张卡</strong>
+    <div ref={popup} className="vcp-popup vcp-picker" aria-label={themeText.picker} role="group">
+      <strong>{themeText.currentCard}</strong>
       {!catalog ? (
-        <span>{failed ? '风格加载失败，请重新打开' : '正在读取风格…'}</span>
+        <span>{failed ? themeText.retry : themeText.loading}</span>
       ) : (
         <>
           <button type="button" aria-pressed={!current} onClick={() => select({ slug: '' }, catalog)}>
-            原始样式{!current && <Icon name="check" />}
+            {themeText.original}
+            {!current && <Icon name="check" />}
           </button>
           {mine.length > 0 && (
             <>
-              <strong>我的风格</strong>
+              <strong>{themeText.personal}</strong>
               {mine.map(({ slug, name, visual, fontCats }) => (
                 <button
                   type="button"
@@ -120,7 +122,7 @@ function ThemeMenu({ anchor, current, onClose, select, call }: MenuProps) {
                   {slug === current && <Icon name="check" />}
                 </button>
               ))}
-              <strong>内置风格</strong>
+              <strong>{themeText.builtins}</strong>
             </>
           )}
           {Object.entries(catalog.builtins).map(([slug, item]) => (
@@ -142,11 +144,46 @@ function ThemeMenu({ anchor, current, onClose, select, call }: MenuProps) {
   )
 }
 
+// Page trust never substitutes for a host audience check. The card's scope
+// is assigned during registration, after its initial render. Bind approvals to
+// a single mounted card and discard stale replies on any access change.
+function useAutomaticScript(
+  selection: Selection,
+  card: Candidate,
+  enabled: boolean,
+  revision: number,
+  refresh: number,
+) {
+  const { library, registry } = selection
+  const version = React.useSyncExternalStore(registry.subscribe, () =>
+    enabled && registry.find(card) ? library.scriptVersion(card.scope) : undefined,
+  )
+  const attempt = React.useMemo(
+    () => (version !== undefined && typeof card.scope === 'string' ? { scope: card.scope } : undefined),
+    [card, version, revision, refresh],
+  )
+  const [approved, approve] = React.useState<typeof attempt>()
+  React.useEffect(() => {
+    if (!attempt) return
+    const life = new AbortController()
+    void library.checkScripts(attempt.scope, life.signal).then(ok => {
+      if (!life.signal.aborted && ok) approve(attempt)
+    })
+    return () => life.abort()
+  }, [attempt, library])
+  return !!attempt && approved === attempt
+}
+
 export function Card({ session, runtime, source, page, running, complete, card, selection }: Props) {
   const state = useSession(session)
   const first = React.useSyncExternalStore(selection.subscribe, selection.get)
   const selected = first?.id === card.id
-  const pairing = first && first.scope === card.scope && complete
+  // Registration assigns scope after the render that completes a stream.
+  // An unchanged final frame need not produce another renderer report.
+  const pairing = React.useSyncExternalStore(
+    selection.registry.subscribe,
+    () => !!first && complete && first.scope === card.scope,
+  )
   const shell = React.useRef<HTMLDivElement>(null)
   const trigger = React.useRef<HTMLButtonElement>(null)
   const view = React.useRef<Handle>({ host: null })
@@ -165,11 +202,18 @@ export function Card({ session, runtime, source, page, running, complete, card, 
   const [report, feedback] = React.useState<Report>(pending)
   const [status, notice] = React.useState('')
   const [busy, wait] = React.useState(false)
-  const [local, grant] = React.useState<{ source: string; revision: number; run: boolean }>()
+  const [local, grant] = React.useState<{ id: symbol; revision: number; run: boolean }>()
   const scripted = needsScript(source)
   const canRun = scripted && complete && !running && state.render && !state.disposed
-  const permission = local?.source === source && local.revision === state.revision ? local.run : undefined
-  const interactive = canRun && (permission ?? state.trusted)
+  const permission = local?.id === card.id && local.revision === state.revision ? local.run : undefined
+  const automatic = useAutomaticScript(
+    selection,
+    card,
+    canRun && state.trusted && permission === undefined,
+    state.revision,
+    revision,
+  )
+  const interactive = canRun && (permission ?? automatic)
   // Local SVG paint references and embedded data don't make a request.
   // Running scripts can create additional images after the initial render.
   const network =
@@ -177,7 +221,7 @@ export function Card({ session, runtime, source, page, running, complete, card, 
     /(?:\s(?:src|poster|background)\s*=|<(?:image|use|feimage)\b[^<>]*\bhref\s*=|\b(?:url|image-set)\s*\()(?!\s*(?:['"]\s*)?(?:#|data:|blob:|about:blank))/i.test(
       source,
     )
-  const link = /<(?:a|area)\b[^<>]*\bhref\s*=\s*(?:['"]\s*)?https?:\/\//i.test(source)
+  const link = report.externalLink || /<(?:a|area)\b[^<>]*\bhref\s*=\s*(?:['"]\s*)?https?:\/\//i.test(source)
   const fields = /<(?:input|textarea|select)\b/i.test(source)
   const risk = [
     network ? '外部图片等资源可能自动联网。' : link && '点击外部链接将访问其他网站。',
@@ -191,8 +235,8 @@ export function Card({ session, runtime, source, page, running, complete, card, 
   const job = React.useRef<AbortController>()
   const [request, setRequest] = React.useState(0)
   React.useLayoutEffect(() => {
-    if (!canRun || local?.source !== source || local?.revision !== state.revision) grant(undefined)
-  }, [source, canRun, state.revision, local])
+    if (!canRun || local?.id !== card.id || local?.revision !== state.revision) grant(undefined)
+  }, [card.id, canRun, state.revision, local])
   React.useLayoutEffect(() => {
     job.current?.abort()
     wait(false)
@@ -258,7 +302,7 @@ export function Card({ session, runtime, source, page, running, complete, card, 
   const retry = () => {
     feedback(pending)
     setSourceHeight(undefined)
-    if (failed || report.theme === '未匹配风格') {
+    if (failed || report.themeState === 'unavailable') {
       setEngine(undefined)
       setRequest(n => n + 1)
     }
@@ -314,11 +358,15 @@ export function Card({ session, runtime, source, page, running, complete, card, 
         </details>
       </div>
     )
-  const label = report.theme || (page ? '整页 HTML' : interactive ? '交互卡片' : 'HTML 卡片')
+  const theme =
+    report.themeState === 'unknown' || report.themeState === 'unavailable'
+      ? themeText[report.themeState]
+      : report.theme
+  const label = theme || (page ? '整页 HTML' : interactive ? '交互卡片' : 'HTML 卡片')
   return (
     <div
       ref={shell}
-      data-folio-customized={override || picker || original === source || undefined}
+      data-folio-customized={override || picker || original === source || permission !== undefined || undefined}
       className={'vcp-shell' + (screen.full ? ' vcp-full' : '')}
       aria-busy={busy || !ready || report === pending}
     >
@@ -332,7 +380,7 @@ export function Card({ session, runtime, source, page, running, complete, card, 
             ref={trigger}
             onClick={() => open(v => !v)}
             aria-expanded={picker}
-            title="仅切换当前卡片的风格"
+            title={themeText.switchCard}
           >
             <span>{label}</span>
             <Icon name="down" size={13} />
@@ -448,7 +496,7 @@ export function Card({ session, runtime, source, page, running, complete, card, 
           <span>{interactive ? '脚本在隔离框中运行' : '已暂停脚本，仅预览静态内容'}</span>
           <button
             type="button"
-            onClick={() => grant({ source, revision: state.revision, run: !interactive })}
+            onClick={() => grant({ id: card.id, revision: state.revision, run: !interactive })}
             title={
               interactive ? '返回静态预览' : '请先检查来源和源码。脚本在隔离框中运行，可能通过外部图片联网。'
             }

@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { collecting, rendering, reusing, themes } from './assets.ts'
+import { collecting, preloadRevision, rendering, reusing, themes } from './assets.ts'
 import { Icon } from './icon.tsx'
 import { Boundary } from './boundary.ts'
 import { usePopover } from './popover.ts'
@@ -205,6 +205,7 @@ function Panel({
   React.useEffect(() => {
     let live = true
     fail('')
+    if (request.mode === 'revise') preloadRevision(life.current.signal)
     Promise.all([archive ? collecting() : reusing(), rendering(), themes(), library.access(scope)]).then(
       ([{ Workbench }, engine, catalog, access]) => {
         if (!live || request !== desk.get()) return

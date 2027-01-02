@@ -383,6 +383,12 @@
   async function privacy() {
     const html =
       '<div id="vcp-root" data-private="secret-data"><style>.memo{display:none}.row{background:url(/secret-asset)}</style>' +
+      '<style>:root{--card-ink:rgb(23,45,67)}.md\\:grid{color:var(--card-ink);background:url(/secret-mixed)}' +
+      '.w-1\\/2{padding-left:17px}.p-2\\.5{padding-top:11px}.md\\:root{padding-right:13px}' +
+      '@layer paper{.group{& > .memo-nested{display:none}.md\\:grid{--art:u\\72l(/secret-var);' +
+      'background-image:image-set("/secret-set" 1x);padding-bottom:19px}}}</style>' +
+      '<div class="group"><span class="memo-nested">secret-note-nested</span>' +
+      '<span class="md:grid w-1/2 p-2.5 md:root">排版</span></div><span class="memo-nested">保留同名</span>' +
       '<h2 hidden>secret-heading</h2><div class="memo">secret-note</div><p aria-hidden="true">secret-hint</p>' +
       '<div class="floating" style="position:fixed;inset:0;z-index:2147483647">装饰</div>' +
       '<input type="text" value="secret-form"><textarea>secret-text</textarea><select><option>secret-option</option></select>' +
@@ -431,6 +437,12 @@
       !(await indexedDB.databases()).some(db => db.name.startsWith('dsh.dsh-folio.collection.')) &&
       __vault.entries('frames').length === 1
     await see()
+    const styles = getComputedStyle(preview('.group span'))
+    const preserved =
+      styles.color === 'rgb(23, 45, 67)' &&
+      styles.padding === '11px 13px 19px 17px' &&
+      !preview('.group .memo-nested') &&
+      preview('.memo-nested')?.textContent === '保留同名'
     const noNetwork =
       before === performance.getEntriesByType('resource').filter(r => r.name.includes('secret-asset')).length
     const original = frame.isConnected && events === 1 && !find('iframe', dialog())
@@ -451,6 +463,7 @@
         '静态预览剔除脚本、控件、动作和隐藏标题': inert,
         固定定位的装饰不越过作品预览遮挡操作区: isolated,
         '写入时净化外链、隐藏字段、来源和非展示数据': filtered,
+        '重开后保留转义类名与根变量，嵌套隐藏规则仅移除命中的内容': preserved,
         '搜索索引和 localStorage 不写入卡片正文': limited,
         再次浏览不继承单卡脚本授权也不发起外部请求: original && noNetwork,
         '授权失败的删除不生效，重试后清理副本': failed && removed,

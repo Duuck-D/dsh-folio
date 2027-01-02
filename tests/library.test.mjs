@@ -607,5 +607,108 @@ test('冷启动时菜单和编辑器并发访问，同一实例反序响应不�
   await new Promise(resolve => setImmediate(resolve))
   lists.resolve()
   const results = await Promise.all([first, second])
+  assert.equal(db.calls.filter(c => c.request.op === 'list').length, 3)
   for (const access of results) assert.deepEqual(access, { scope, blocked: false, libraryId: host.libraryId })
+})
+
+test('脚本仅共享同会话在途核验，不读取作品，断网或撤销时拒绝自动运行', async t => {
+  const { library, calls, host } = fixture(t)
+  const { signal } = new AbortController()
+  assert.deepEqual(
+    await Promise.all([library.checkScripts(scope, signal), library.checkScripts(scope, signal)]),
+    [true, true],
+  )
+  assert.deepEqual(calls, [['reuse-access', { sessionId: scope }]])
+  const stale = new AbortController()
+  const delayed = Promise.withResolvers()
+  host.delay = delayed.promise
+  const old = library.checkScripts(scope, stale.signal)
+  stale.abort()
+  host.offline = true
+  const fresh = library.checkScripts(scope, signal)
+  delayed.resolve()
+  assert.deepEqual(await Promise.all([old, fresh]), [false, false])
+  host.offline = false
+  for (const cause of ['preset', 'session', 'denied']) {
+    const gate = Promise.withResolvers()
+    host.delay = gate.promise
+    const check = library.checkScripts(scope, signal)
+    if (cause === 'preset') library.markBot(scope)()
+    else if (cause === 'session') library.reset()
+    else {
+      host.blocked = true
+      await library.access(scope)
+    }
+    gate.resolve()
+    assert.equal(await check, false)
+  }
+  assert.equal(await library.checkScripts(scope, signal), false)
+  host.blocked = false
+  assert.equal(await library.checkScripts('another', signal), true)
+  assert.ok(calls.every(([key]) => key === 'reuse-access'))
+})
+
+test('分组版本仅重读有变化的正文，跨版本读取和缺失摘要回退到完整快照', async () => {
+  const db = createVault()
+  const rpc = db.call()
+  const domains = { works: 0, editions: 0, templates: 0, stars: 0 }
+  const library = new Library(
+    async (...args) => {
+      const result = await rpc(...args)
+      return args[1].request?.op === 'revision' ? { ...result, domains: { ...domains } } : result
+    },
+    () => {},
+  )
+  const access = await library.access(scope)
+  const lists = () =>
+    db.calls
+      .splice(0)
+      .filter(c => c.request.op === 'list')
+      .map(c => c.request.namespace)
+  lists()
+  domains.works = db.put({ namespace: 'works', id: 'a', value: 'a' })
+  await library.access(scope)
+  assert.deepEqual(lists(), [])
+  domains.templates = db.put({ namespace: 'templates', id: template.id, value: template })
+  await library.access(scope)
+  assert.deepEqual(lists(), ['templates'])
+  assert.deepEqual(library.templates(access), [template])
+  domains.stars = db.put({ namespace: 'stars', scope: 'other', id: 'a', value: true })
+  await library.access(scope)
+  assert.deepEqual(lists(), ['stars'])
+  domains.stars = db.put({ namespace: 'stars', scope: 'other', id: 'b', value: true })
+  db.before = ({ request }) => {
+    if (request.namespace !== 'stars') return
+    db.before = null
+    domains.templates = db.remove(db.entries('templates')[0])
+  }
+  await library.access(scope)
+  assert.deepEqual(lists(), ['stars', 'editions', 'templates', 'stars'])
+  assert.deepEqual(library.templates(access), [])
+  domains.templates = db.put({ namespace: 'templates', id: template.id, value: template })
+  delete domains.editions
+  await library.access(scope)
+  assert.deepEqual(lists(), ['editions', 'templates', 'stars'])
+  assert.deepEqual(library.templates(access), [template])
+})
+
+test('同一实例恢复旧版本时撤销共享会话和旧编辑权限，重新打开读完整快照', async () => {
+  let db = createVault()
+  db.put({ namespace: 'templates', id: template.id, value: template })
+  let closed = 0
+  const library = new Library(
+    (...args) => db.call()(...args),
+    () => {},
+    () => closed++,
+  )
+  const access = await library.access(scope)
+  await library.access('other')
+  db = createVault()
+  assert.equal((await library.access(scope)).blocked, true)
+  assert.equal(closed, 1)
+  assert.equal(library.status('other'), undefined)
+  assert.deepEqual(library.templates(access), [])
+  const reopened = await library.access(scope)
+  assert.deepEqual(library.templates(reopened), [])
+  assert.equal(db.calls.filter(c => c.request.op === 'list').length, 3)
 })

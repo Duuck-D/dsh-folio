@@ -6,6 +6,7 @@ import type { CollectionProps } from '../collection/snapshot.ts'
 import { errorText } from '../core/model.ts'
 import type { CardFrame } from '../core/ports.ts'
 import { maxSize } from '../core/tabular.ts'
+import { periodText } from '../core/messages.ts'
 import { collectIssues } from './collect.ts'
 import { compose, type DraftSource } from './draft.ts'
 import { chartName, Review } from './fields.tsx'
@@ -292,7 +293,7 @@ export function Batch({ context, base, first, frame, model, identity, back, view
                     if (file) void read(file)
                   }}
                 />
-                <p>多图请使用「期号、图号、项目、本期」四列。可增加单位、指标和时间坐标列核对。</p>
+                <p>{periodText.hint}</p>
               </fieldset>
             ) : (
               <>

@@ -64,7 +64,11 @@ async function fixture(t) {
 test('同一 DSH 数据目录共享资料与版本，重启后库标识不变，不同目录互相独立', async t => {
   const { open, file, folder } = await fixture(t)
   const db = open()
-  assert.deepEqual(db.read(revision), { revision: 0, entries: [] })
+  assert.deepEqual(db.read(revision), {
+    revision: 0,
+    entries: [],
+    domains: { works: 0, templates: 0, editions: 0, stars: 0 },
+  })
   assert.deepEqual(db.commit(batch(0, template(), edition, star(), star('aa-bb', 'other-1'))), {
     revision: 1,
     conflict: false,
@@ -384,4 +388,95 @@ test('单次恢复 64 MiB 的 5000 份作品和正文，重开后清单与抽样
     const { id, value } = changes[2 * i + 1]
     assert.equal(next.read(readOne('frames', id)).entries[0].value.source, value.source)
   }
+})
+
+function inspectUsage(file) {
+  const sql = new DatabaseSync(file, { readOnly: true })
+  try {
+    const expected = sql.prepare(
+      'SELECT count(*) AS records, coalesce(sum(bytes),0) AS bytes FROM entries WHERE namespace=?',
+    )
+    const usage = sql.prepare('SELECT namespace, records, bytes FROM entry_usage').all()
+    assert.equal(usage.length, 5)
+    for (const { namespace, ...row } of usage) assert.deepEqual(row, { ...expected.get(namespace) })
+    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 1)
+    assert.equal(sql.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
+  } finally {
+    sql.close()
+  }
+}
+
+test('升级已有库时保留资料、托管标记、库标识和修订号，旧版写入仍参与配额和分类修订', async t => {
+  const { open, file } = await fixture(t)
+  const prior = open()
+  prior.commit(batch(0, template(), ...artwork(1), edition))
+  prior.managed('bot-session', true)
+  const before = prior.read(list('works', true))
+  const libraryId = prior.libraryId
+  prior.close()
+  // Restore the exact v1 layout used before the usage table was introduced.
+  const legacy = new DatabaseSync(file)
+  try {
+    legacy.exec(`
+      DROP TRIGGER usage_INSERT; DROP TRIGGER usage_UPDATE; DROP TRIGGER usage_DELETE;
+      DROP TABLE entry_usage; DROP INDEX work_keys; DROP INDEX entry_keys;
+    `)
+    const current = open()
+    assert.equal(current.libraryId, libraryId)
+    assert.deepEqual(current.read(list('works', true)), before)
+    assert.equal(current.managed('bot-session'), true)
+    assert.deepEqual(current.read(revision).domains, { works: 1, templates: 1, editions: 1, stars: 1 })
+    inspectUsage(file)
+    // An older writer only knows the original tables, puts rows first and
+    // advances the revision last. Leave the new client connected throughout.
+    legacy.exec(`
+      BEGIN IMMEDIATE;
+      INSERT INTO entries VALUES('stars','c-d','aa-bb',4,NULL,NULL,'true');
+      DELETE FROM entries WHERE namespace='templates';
+      UPDATE metadata SET revision=revision+1 WHERE singleton=1;
+      COMMIT;
+    `)
+    assert.deepEqual(current.read(revision), {
+      revision: 2,
+      entries: [],
+      domains: { works: 1, templates: 2, editions: 1, stars: 2 },
+    })
+    assert.deepEqual(current.commit(batch(1, template())), { revision: 2, conflict: true })
+    current.commit(batch(2, { ...edition, value: { ...edition.value, source: '更新后的中文正文' } }))
+    current.commit(batch(3, { op: 'delete', namespace: 'stars', scope: 'c-d', id: 'aa-bb' }))
+    assert.deepEqual(current.read(revision).domains, { works: 1, templates: 2, editions: 3, stars: 4 })
+    current.close()
+    inspectUsage(file)
+    assert.deepEqual(open().read(revision).domains, { works: 1, templates: 2, editions: 3, stars: 4 })
+  } finally {
+    legacy.close()
+  }
+})
+
+test('仅检查本批影响的作品，支持交换来源键、先写正文、冲突回滚后重开', async t => {
+  const { open, file } = await fixture(t)
+  const db = open()
+  const [one, body] = artwork(1)
+  const [two, other] = artwork(2)
+  db.commit(batch(0, body, two, other, one))
+  const [first] = artwork(1, body.value.source, two.value)
+  const [second] = artwork(2, other.value.source, one.value)
+  db.commit(batch(1, first, second))
+  const expected = db.read(list('works', true))
+  assert.deepEqual(
+    expected.entries.map(row => row.value),
+    [two.value, one.value],
+  )
+  const snapshot = db.read(revision)
+  assert.deepEqual(snapshot.domains, { works: 2, templates: 0, editions: 0, stars: 0 })
+  assert.throws(() => db.commit(batch(2, template(), star(), one)), { code: 'duplicate' })
+  assert.throws(() => db.commit(batch(2, edition, { op: 'delete', namespace: 'frames', id: body.id })), {
+    code: 'invalid',
+  })
+  db.close()
+  const next = open()
+  assert.deepEqual(next.read(revision), snapshot)
+  assert.deepEqual(next.read(list('works', true)), expected)
+  assert.deepEqual(next.read(list('stars')).entries, [])
+  inspectUsage(file)
 })

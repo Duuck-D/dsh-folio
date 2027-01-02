@@ -10,7 +10,7 @@ export function Revision(props: RevisionProps) {
   React.useEffect(() => {
     let live = true
     fail(false)
-    revising().then(
+    revising(props.signal, attempt).then(
       view => {
         if (live) loaded(view)
       },
@@ -21,7 +21,7 @@ export function Revision(props: RevisionProps) {
     return () => {
       live = false
     }
-  }, [attempt])
+  }, [props.signal, attempt])
   if (module) return <module.Editor {...props} />
   if (props.paused) return null
   return (

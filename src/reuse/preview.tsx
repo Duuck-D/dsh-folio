@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { mountPreview } from '../client/preview.ts'
 import type { CardFrame, Surface } from '../core/ports.ts'
 import type { MaterialProps } from '../core/reuse.ts'
 import type { Series } from '../core/series.ts'
@@ -19,10 +20,7 @@ export function Preview({ frame, kind, handle, engine, call, catalog }: Props) {
   const [failure, fail] = React.useState('')
   React.useLayoutEffect(() => {
     const host = node.current!
-    const view = engine.mount(host, { call, reply: () => false }, report => fail(report.failure || ''), {
-      readOnly: true,
-      collect: () => {},
-    })
+    const view = mountPreview(engine, host, call, fail)
     surface.current = view
     if (handle) handle.current = { host, surface: view }
     return () => {

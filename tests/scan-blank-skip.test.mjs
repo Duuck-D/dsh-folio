@@ -112,3 +112,50 @@ test('代码围栏中的注释标记不会干扰真正卡片，卡内注释不�
     {type:'md',text:intro},{type:'vcp',html:card},{type:'md',text:tail+gap},{type:'vcp',html:card},
   ])
 })
+
+test('卡内预格式文本、原始文本、注释和多行属性中的围栏不打断卡片，随后仍保护 Markdown 示例',()=>{
+  for(const fence of ['```','~~~']) {
+    for(const [open,close] of [
+      ['<PRE><code>','</code></PRE>'],['<textarea>','</textarea>'],
+      ['<script type="text/plain">','</script>'],['<!--','-->'],['<span title="','">属性</span>'],
+    ]) {
+      const card=first+open+'\r\n  '+fence+'html\r\n示例\r\n'+fence+'\r\n'+close+'<p>尾声</p></div>'
+      const example='\n'+first+'未结束\n\n- '+fence+'html\n</div>\n  '+fence+'\n'
+      const next=first+'另一张</div>'
+      const source=card+example+next
+      const cursor=new MessageCursor()
+      for(let i=0;i<=source.length;i++) {
+        const part=source.slice(0,i)
+        const got=cursor.read(part,true)
+        assert.deepEqual(got,splitVcpText(part,true),part)
+        if(i>=first.length && i<card.length) assert.deepEqual(got,[{type:'pending',text:part}])
+      }
+      const expected=[{type:'vcp',html:card},{type:'md',text:example},{type:'vcp',html:next}]
+      assert.deepEqual(splitVcpText(source,true),expected)
+      assert.deepEqual(cursor.read(source,false),expected)
+    }
+  }
+})
+
+test('流式追加只复用已闭合前缀，改写、截断或终态重新校验',()=>{
+  const cursor=new MessageCursor()
+  const card=first+'<p>前缀</p></div>'
+  const intro='导语\r\n'
+  const head=intro+card
+  const [lead,closed]=cursor.read(head,true)
+  const following=first+'另一张</div>\r\n~~~html\r\n'+card+'\r\n~~~\r\n尾声\r\n'+first+'未闭合'
+  for(let i=0;i<=following.length;i++){
+    const text=head+following.slice(0,i)
+    const parts=cursor.read(text,true)
+    assert.deepEqual(parts,splitVcpText(text,true))
+    assert.equal(parts[0],lead)
+    assert.equal(parts[1],closed)
+  }
+  for(const text of [head,head.replace('前缀','改写'),head.slice(0,-2),head]){
+    const parts=cursor.read(text,true)
+    assert.deepEqual(parts,splitVcpText(text,true))
+    assert.notEqual(parts[1],closed)
+  }
+  const final=head+following
+  assert.deepEqual(cursor.read(final,false),splitVcpText(final))
+})

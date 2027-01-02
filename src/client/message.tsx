@@ -54,7 +54,7 @@ function CardRow({
       title: '',
       frame: { source, page: false, streaming: running, override: '' },
     }),
-    [source, running, node, part, time],
+    [source, running, node, part, time, sessionId],
   )
   React.useLayoutEffect(() => {
     if (complete && anchor.current) return ports.selection.register(card, sessionId, anchor.current)

@@ -28,7 +28,7 @@ function service(connection?: Connection): Call {
     const error = record(value.error || result.error)
     if (value.error || result.error || result.ok === false)
       throw new Error(typeof error.message === 'string' ? error.message : 'DSH 服务未能完成请求')
-    if (key === 'cancel-revision') return (result.value ?? response) === true
+    if (key === 'cancel-revision' || key === 'cancel-draft') return (result.value ?? response) === true
     return value as unknown as Methods[K][1]
   }
 }

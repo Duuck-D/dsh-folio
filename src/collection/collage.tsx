@@ -216,7 +216,7 @@ function Composer({ items, engine, catalog, read, verifyCopies, authorize, signa
             {saving ? '正在导出…' : '导出长图 PNG'}
           </button>
           <p role="status">
-            {notice || (preview?.skipped ? '部分图片未能嵌入，请核对预览。' : '仅导出预览中的静态内容。')}
+            {notice || (preview?.skipped ? '部分资源未能呈现，请核对预览。' : '仅导出预览中的静态内容。')}
           </p>
         </section>
         <section className="fl-poster" aria-label="长图预览" tabIndex={0}>

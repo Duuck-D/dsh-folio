@@ -9,6 +9,7 @@ import {
   normalizeTerm,
   originOf,
   trendPaths,
+  workIndex,
   workLabel,
   workName,
   workReference,
@@ -240,4 +241,30 @@ test('同一空白模板产生的不同系列只按实际期次链关联', () =>
   assert.equal(second.parent, first.key)
   assert.notEqual(other.series, first.series)
   assert.equal(existingWork([first, second], other), undefined)
+})
+
+test('批量新旧记录与逐件来源匹配一致，包含时间标记歧义及跨会话', () => {
+  const twin = card({ node: 'twin' })
+  const rows = [
+    work(card({ node: undefined })),
+    work(card()),
+    work(twin),
+    work(card({ time: 1 })),
+    work(card({ scope: 'other' })),
+    work(issue(card())),
+    work(issue(twin, 13, { id: 'another' })),
+    work(card({ node: undefined, time: 1 })),
+  ]
+  for (const first of rows)
+    for (const second of rows) {
+      const indexed = workIndex([first])
+      const saved = [first]
+      for (const next of [second, ...rows]) {
+        for (const draft of rows) assert.equal(indexed.has(draft), !!existingWork(saved, draft))
+        if (!indexed.has(next)) {
+          saved.push(next)
+          indexed.add(next)
+        }
+      }
+    }
 })

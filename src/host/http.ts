@@ -23,7 +23,9 @@ export type Dispatch = (
   bodyBytes?: number,
 ) => Promise<unknown>
 import { promises as fs } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
+import { constants, createBrotliCompress, createGzip } from 'node:zlib'
 import path from 'node:path'
 import { validFilename } from './files.ts'
 
@@ -71,6 +73,29 @@ export async function findAsset(roots: string[], rel: string) {
   return null
 }
 
+// Identity is the fallback unless explicitly excluded. Honor specific q=0
+// exclusions before a wildcard, including on HEAD and conditional requests.
+function encoding(header: string | undefined, compressible: boolean, size: number) {
+  if (!header) return 'identity'
+  const weights = new Map<string, number>()
+  for (const item of header.toLowerCase().split(',')) {
+    const [name, ...params] = item.split(';').map(part => part.trim())
+    if (!name) continue
+    const quality = /^q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(params.join(';'))
+    const weight = params.length ? Number(quality?.[1] ?? 0) : 1
+    weights.set(name, Math.min(weight, weights.get(name) ?? 1))
+  }
+  const wildcard = weights.get('*')
+  const identity = weights.get('identity') ?? (wildcard === 0 ? 0 : 1)
+  if (compressible && (size >= 1024 || identity < 1)) {
+    const br = weights.get('br') ?? wildcard ?? 0
+    const gzip = weights.get('gzip') ?? wildcard ?? 0
+    const best = Math.max(br, gzip)
+    if (best > 0 && best >= (weights.get('identity') ?? 0)) return br >= gzip ? 'br' : 'gzip'
+  }
+  return identity ? 'identity' : undefined
+}
+
 export function assetRoute(prefix: string, getRoots: () => string[], types: Types, bundled?: string): WebRoute {
   return {
     kind: 'prefix',
@@ -95,7 +120,8 @@ export function assetRoute(prefix: string, getRoots: () => string[], types: Type
         return fail(400)
       }
       if (!validPath(rel)) return fail(403)
-      const type = types[path.extname(rel).toLowerCase()]
+      const ext = path.extname(rel).toLowerCase()
+      const type = types[ext]
       if (!type) return fail(404)
       const asset = await findAsset(getRoots(), rel)
       if (!asset) return fail(404)
@@ -104,7 +130,18 @@ export function assetRoute(prefix: string, getRoots: () => string[], types: Type
       const { stat, file } = asset
       const privateFont = !!bundled && asset.root !== bundled
       if (privateFont && stat.nlink !== 1) return fail(403)
-      const etag = 'W/"' + stat.ino + '-' + stat.size + '-' + stat.mtimeMs + '"'
+      res.appendHeader('Vary', 'Accept-Encoding')
+      const coding = encoding(req.headers['accept-encoding'], ext === '.js' || ext === '.css', stat.size)
+      if (!coding) return fail(406)
+      // Only the diagram chunks have a content hash. A versioned URL alone
+      // can point to a different file after a same-version installation.
+      const hashed = !bundled && /^charts\/folio-[a-f0-9]{8}\.js$/.test(rel)
+      const tag = privateFont
+        ? ''
+        : createHash('sha256')
+            .update([stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, coding].join(':'))
+            .digest('base64url')
+      const etag = 'W/"' + tag + '"'
       const headers = {
         // A personal directory can override the name of a bundled font.
         // Tell the exporter which bytes can be embedded. Never expose a path.
@@ -113,24 +150,58 @@ export function assetRoute(prefix: string, getRoots: () => string[], types: Type
           : {}),
         'Content-Type': type,
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': privateFont ? 'private, no-store' : 'private, no-cache',
+        'Cache-Control': privateFont
+          ? 'private, no-store'
+          : hashed
+            ? 'private, max-age=31536000, immutable'
+            : 'private, no-cache',
+        ...(coding !== 'identity' ? { 'Content-Encoding': coding } : {}),
         ...(!privateFont ? { ETag: etag } : {}),
       }
-      const tags = (req.headers['if-none-match'] || '').split(/\s*,\s*/)
-      if (!privateFont && (tags.includes(etag) || tags.includes('*'))) {
+      const tags = (req.headers['if-none-match'] || '').split(',').map(value => value.trim())
+      if (!privateFont && (tags.includes(etag) || tags.includes(etag.slice(2)) || tags.includes('*'))) {
         res.writeHead(304, headers)
         res.end()
         return
       }
+      // The encoded length is not known until the stream finishes.
+      const ok = coding === 'identity' ? { ...headers, 'Content-Length': stat.size } : headers
       if (req.method === 'HEAD') {
-        res.writeHead(200, { ...headers, 'Content-Length': stat.size })
+        res.writeHead(200, ok)
         res.end()
         return
       }
       try {
         const handle = await fs.open(file, 'r')
-        res.writeHead(200, { ...headers, 'Content-Length': stat.size })
-        await pipeline(handle.createReadStream(), res, { signal: peer.signal })
+        try {
+          const opened = await handle.stat()
+          if (res.destroyed) return
+          if (
+            !getRoots().includes(asset.root) ||
+            !ownerPeer(peer) ||
+            !opened.isFile() ||
+            opened.dev !== stat.dev ||
+            opened.ino !== stat.ino ||
+            opened.size !== stat.size ||
+            opened.mtimeMs !== stat.mtimeMs ||
+            opened.ctimeMs !== stat.ctimeMs ||
+            (privateFont && opened.nlink !== 1)
+          )
+            return fail(403)
+          res.writeHead(200, ok)
+          const source = handle.createReadStream()
+          const options = { signal: peer.signal }
+          if (coding === 'identity') await pipeline(source, res, options)
+          else {
+            const compressor =
+              coding === 'br'
+                ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 4 } })
+                : createGzip({ level: 6 })
+            await pipeline(source, compressor, res, options)
+          }
+        } finally {
+          await handle.close()
+        }
       } catch {
         if (!res.headersSent) fail(404)
         else if (!res.destroyed) res.destroy()

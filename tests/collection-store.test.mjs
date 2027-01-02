@@ -423,7 +423,7 @@ test('实例离线恢复可重试，旧实例、空标识、关闭和切换后�
   await assert.rejects(a.remove(sample()), /切换/)
 })
 
-test('其他设备写入不依赖浏览器通知，重新聚焦后刷新，关闭时停止订阅', async t => {
+function browser(t) {
   const win = Object.assign(new EventTarget(), { setInterval: () => 1, clearInterval: () => {} })
   for (const [name, value] of Object.entries({
     window: win,
@@ -434,6 +434,11 @@ test('其他设备写入不依赖浏览器通知，重新聚焦后刷新，关�
     Object.defineProperty(globalThis, name, { configurable: true, value })
     t.after(() => (old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]))
   }
+  return win
+}
+
+test('其他设备写入不依赖浏览器通知，重新聚焦后刷新，关闭时停止订阅', async t => {
+  const win = browser(t)
   const { a, b } = fixture()
   let notices = 0
   const unsubscribe = a.subscribe(() => notices++)
@@ -497,4 +502,77 @@ test('批量复核按输入顺序配对，限制单次读取数量，遇到换�
   put(body)
   await assert.rejects(b.readBatch(order), /损坏/)
   assert.equal((await b.read(list[0])).source, '正文53')
+})
+
+test('同批缩略图按上限合并，逐件处理损坏、过期和关闭', async () => {
+  const { a, b, host, remove } = fixture()
+  await a.addMany(Array.from({ length: 36 }, (_, i) => ({ work: sample(i + 1), frame: card(String(i + 1)) })))
+  const rows = await a.list()
+  remove({ namespace: 'frames', id: rows[1].id })
+  await b.update({ ...rows[2], title: '改名' })
+  const start = host.calls.length
+  const results = await Promise.allSettled(rows.map(row => a.readPreview(row)))
+  assert.deepEqual(
+    host.calls.slice(start).map(c => c.request.keys.length),
+    [48, 24],
+  )
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 34)
+  assert.equal(results[0].value.source, '36')
+  assert.equal(results.at(-1).value.source, '1')
+  assert.match(results[1].reason.message, /损坏/)
+  assert.match(results[2].reason.message, stale)
+  const preview = a.readPreview(rows[0])
+  a.close()
+  await assert.rejects(preview, /切换/)
+  assert.equal(host.calls.length, start + 2)
+})
+
+test('本页提交、无关域及显式刷新不重拉列表，离线后同版本仍重试', async t => {
+  const { host, b, put } = fixture()
+  const rpc = host.call(libraryId)
+  const domains = { works: 0, templates: 0, stars: 0, editions: 0 }
+  const a = store(host, {
+    call: async (...args) => {
+      const result = await rpc(...args)
+      return args[1].request.op === 'revision' ? { ...result, domains: { ...domains } } : result
+    },
+  })
+  const focus = async () => {
+    win.dispatchEvent(new Event('focus'))
+    await turn()
+  }
+  t.after(() => {
+    a.close()
+    b.close()
+  })
+  const win = browser(t)
+  let notices = 0
+  a.subscribe(() => notices++)
+  await a.list()
+  await turn()
+  await a.add(sample(), card())
+  domains.works = 1
+  await focus()
+  await a.list()
+  domains.stars = put({ namespace: 'stars', scope: 'another', id: 'favor', value: true })
+  await focus()
+  assert.equal(notices, 0)
+  await b.add(sample(2), card())
+  domains.works = 3
+  await a.list()
+  await focus()
+  assert.equal(notices, 0)
+  await b.add(sample(3), card())
+  domains.works = 4
+  await focus()
+  assert.equal(notices, 1)
+  await a.list()
+  host.before = () => {
+    throw Error('离线')
+  }
+  await focus()
+  assert.equal(notices, 2)
+  host.before = null
+  await focus()
+  assert.equal(notices, 3)
 })

@@ -3,7 +3,7 @@ import { vaultCommit, VaultConflict, vaultRead, watchVault } from '../client/vau
 import type { Call } from '../core/model.ts'
 import type { Access } from '../core/reuse.ts'
 import type { VaultChange, VaultEntry, VaultRead } from '../core/vault.ts'
-import { detachWork, existingWork } from './model.ts'
+import { detachWork, workIndex } from './model.ts'
 import type { CardFrame } from '../core/ports.ts'
 import type { Work } from './types.ts'
 
@@ -266,12 +266,18 @@ export class CollectionStore {
   private listeners = new Set<() => void>()
   private unwatch?: () => void
   private listed?: number
+  private previews: {
+    work: Observed
+    resolve: (frame: CardFrame) => void
+    reject: (error: unknown) => void
+  }[] = []
 
   constructor(
     readonly call: Call,
     readonly access: Access,
     private authorize: () => Promise<void>,
     private signal: AbortSignal,
+    private watchVisibility = true,
   ) {
     this.access = { ...access }
     if (signal.aborted || !access.libraryId?.trim()) this.close()
@@ -322,7 +328,17 @@ export class CollectionStore {
     this.check(intent)
     if (!changes.length) return
     try {
-      await vaultCommit(this.call, this.access, revision, changes, this.lifetime(intent))
+      // The saving view applies the result and refreshes explicitly. Never
+      // acknowledge an intervening remote change it has not yet displayed.
+      const next = await vaultCommit(
+        this.call,
+        this.access,
+        revision,
+        changes,
+        this.lifetime(intent),
+        this.life.signal,
+      )
+      if (this.listed === revision) this.listed = next
     } finally {
       this.check(intent)
     }
@@ -348,13 +364,35 @@ export class CollectionStore {
     const invalidate = () => {
       for (const callback of this.listeners) callback()
     }
-    this.unwatch = watchVault(this.call, this.access, this.listed, invalidate, this.life.signal, invalidate)
+    this.unwatch = watchVault(
+      this.call,
+      this.access,
+      this.listed,
+      (revision, domains) => {
+        if (domains && this.listed !== undefined && domains.works <= this.listed && revision > this.listed)
+          this.listed = revision
+        else {
+          if (this.listed !== undefined && revision < this.listed) this.listed = undefined
+          invalidate()
+        }
+      },
+      this.life.signal,
+      () => {
+        this.listed = undefined
+        invalidate()
+      },
+      () => this.listed,
+      this.watchVisibility,
+    )
   }
 
-  async listWithStatus() {
+  async listWithStatus(display = true) {
+    const before = this.listed
     const { revision, entries } = await this.vaultRead({ op: 'list', namespace: 'works' })
-    this.listed = revision
-    this.watch()
+    if (display && (before === this.listed || this.listed === undefined || revision >= this.listed)) {
+      this.listed = revision
+      this.watch()
+    }
     const { works, damaged } = indexOf(entries)
     return { works, damaged, revision }
   }
@@ -380,7 +418,7 @@ export class CollectionStore {
 
   // Pair records by ID, since the host omits missing keys. A caller may
   // request the same work twice or arrange the output in a custom order.
-  private async copies(works: Observed[], intent?: AbortSignal, baseline?: number, inferred = false) {
+  private async fetchCopies(works: Observed[], intent?: AbortSignal, baseline?: number, inferred = false) {
     const ids = new Set(works.map(work => work.id))
     const keys = [...ids].flatMap(id => [
       { namespace: 'works' as const, id },
@@ -397,12 +435,51 @@ export class CollectionStore {
       const group = item.namespace === 'works' ? rows : bodies
       group.set(item.id, item)
     }
-    const frames = works.map(work => {
+    const frameFor = (work: Observed) => {
       const row = current(rows.get(work.id), work)
       if (!inferred && row.work.key !== work.key) throw new Notice(conflict)
       return readFrame(bodies.get(work.id), row)
+    }
+    return { revision, frameFor }
+  }
+
+  private async copies(works: Observed[], intent?: AbortSignal, baseline?: number, inferred = false) {
+    const { revision, frameFor } = await this.fetchCopies(works, intent, baseline, inferred)
+    this.check(intent)
+    return { revision, frames: works.map(frameFor) }
+  }
+
+  // IntersectionObserver can deliver several callbacks in one browser task.
+  // Gather them before the next task, bounded like export reads. Validate
+  // each requested version separately so a damaged neighbor stays isolated.
+  async readPreview(value: Work): Promise<CardFrame> {
+    this.check()
+    const work = expected(value)
+    return new Promise((resolve, reject) => {
+      if (!this.previews.length) setTimeout(() => this.flushPreviews(), 0)
+      this.previews.push({ work, resolve, reject })
     })
-    return { revision, frames }
+  }
+
+  private async flushPreviews() {
+    const jobs = this.previews
+    this.previews = []
+    for (let start = 0; start < jobs.length; start += copyBatchSize) {
+      const group = jobs.slice(start, start + copyBatchSize)
+      try {
+        const { frameFor } = await this.fetchCopies(group.map(job => job.work))
+        this.check()
+        for (const job of group) {
+          try {
+            job.resolve(frameFor(job.work))
+          } catch (error) {
+            job.reject(error)
+          }
+        }
+      } catch (error) {
+        for (const job of group) job.reject(error)
+      }
+    }
   }
 
   async readBatch(values: Work[], intent?: AbortSignal) {
@@ -457,6 +534,9 @@ export class CollectionStore {
       const changes: VaultChange[] = []
       const added: Work[] = []
       const pending = new Map<string, Copy>()
+      const sources = rows.some(({ work }) => work.origin?.stamp && !work.origin.edition)
+        ? workIndex(works)
+        : undefined
       const duplicates: { saved: Work; copy: Copy }[] = []
       for (const copy of rows) {
         const { work, frame } = copy
@@ -472,17 +552,12 @@ export class CollectionStore {
             continue
           }
         }
-        if (
-          occupied(work) ||
-          earlier ||
-          (work.origin?.stamp && !work.origin.edition && existingWork(works, work))
-        )
-          throw new Notice(duplicate)
+        if (occupied(work) || earlier || sources?.has(work)) throw new Notice(duplicate)
         const row = entry(work, fingerprint(JSON.stringify(frame)))
         const change = put(row)
         changes.push(change, { op: 'put', namespace: 'frames', id: work.id, value: frame })
         byId.set(work.id, change)
-        works.push(work)
+        sources?.add(work)
         pending.set(work.key, copy)
         added.push(fromEntry(row))
       }

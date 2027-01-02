@@ -27,6 +27,9 @@ export type VaultRead =
 export interface VaultReadResult {
   revision: number
   entries: VaultEntry[]
+  // Revision probes on newer hosts report the last global revision touching
+  // each group. Works and their paired frames share a single watermark.
+  domains?: Record<'templates' | 'editions' | 'stars' | 'works', number>
 }
 
 export type VaultChange = VaultKey & ({ op: 'put'; value: unknown; metadata?: unknown } | { op: 'delete' })

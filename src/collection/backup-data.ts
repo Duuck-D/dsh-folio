@@ -1,7 +1,7 @@
 import { snapshot as isEdition, template as isTemplate, type Snapshot } from '../client/library.ts'
 import type { CardFrame, RenderModule } from '../core/ports.ts'
 import { editionTitle, type Template } from '../core/reuse.ts'
-import { detachWork, existingWork } from './model.ts'
+import { detachWork, workIndex } from './model.ts'
 import { plainFrame } from './snapshot.ts'
 import { copyBatchSize, isDamaged, metadata, snapshot, workVersion, type CollectionStore } from './store.ts'
 import type { VaultChange, VaultEntry, VaultKey } from '../core/vault.ts'
@@ -308,7 +308,7 @@ export async function checkSelection(
   recordsRevision: number,
   signal: AbortSignal,
 ) {
-  const current = await store.listWithStatus()
+  const current = await store.listWithStatus(false)
   const byId = new Map(current.works.map(work => [work.id, work]))
   if (
     (damaged !== undefined && (current.damaged !== damaged || current.works.length !== works.length)) ||
@@ -389,6 +389,8 @@ export async function planRestore(
     return plainFrame(engine, snapshot(value)).frame
   }
   const compare: (Artwork & { row: RestorePlan['rows'][number] })[] = []
+  const byId = new Map(saved.map(work => [work.id, work]))
+  const sources = workIndex(saved)
   for (const item of input.works) {
     await checkpoint()
     if (!item) throw Error(bad)
@@ -396,13 +398,13 @@ export async function planRestore(
     claim(work.id)
     const frame = cleanFrame(item.frame)
     const label = '作品 · ' + work.title
-    const conflict = saved.find(w => w.id === work.id) || existingWork(saved, work)
-    if (conflict || occupied(work)) {
+    const conflict = byId.get(work.id)
+    if (conflict || occupied(work) || sources.has(work)) {
       const row: RestorePlan['rows'][number] = { label, state: '冲突' }
       result.rows.push(row)
       if (conflict && equal(conflict, work)) compare.push({ work: conflict, frame, row })
     } else {
-      saved.push(work)
+      sources.add(work)
       result.works.push({ work, frame })
       result.rows.push({ label, state: '新增' })
     }

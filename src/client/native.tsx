@@ -52,7 +52,10 @@ const readerRow = '[data-reader-body][data-reader-key][data-reader-source-start]
 const rowSelector = chatRow + ',' + readerRow
 const scrollSelector = '[data-conversation-scroll]'
 const slotSelector = '[data-folio-mount]'
-const official = ':scope > [data-plugin="@deepseek-ai/dsh-client-ui-chat"] > div > div > div'
+const official = ':scope > [data-plugin="@deepseek-ai/dsh-client-ui-chat"]'
+const markdown = 'div:is([data-text-interaction-source],[class*="_markdown"])'
+const boundary =
+  '[data-slot],[data-plugin],[data-chat-node-key],[data-text-interaction-exclude],[contenteditable],[role=button],[role=link]'
 
 type Mark = { start: number; end: number; part: number; source: string; closed: boolean }
 function marks(parts: Segment[], base = 0) {
@@ -71,11 +74,16 @@ interface Mask {
   before: string
   after: string
 }
+interface Projection {
+  cursor: MessageCursor
+  normalized: Map<string, Canonical>
+}
 interface Row {
   node: ChatNode
   unsubscribe?: () => void
   cards: Map<string, Placement>
   cursors: Map<number, MessageCursor>
+  projections?: Map<number, Projection>
   masks: Map<Text, Mask>
   extra: Set<Text>
 }
@@ -115,10 +123,27 @@ function sameCard(original: Canonical, shown: Canonical) {
 // A native component can hide one card, or a display transform can rewrite
 // it. Only project the other literal cards when their earliest and latest
 // possible positions agree. A missing duplicate is ambiguous.
-function align(expected: Mark[], visible: Mark[]) {
+function align(expected: Mark[], visible: Mark[], projection?: Projection) {
+  const previous = projection?.normalized
+  if (projection) projection.normalized = new Map()
   if (!visible.length || visible.length > expected.length) return []
-  const originals = expected.map(canonical)
-  const shown = visible.map(canonical)
+  // Equal counts and byte-identical literals leave only one possible pairing.
+  if (
+    projection &&
+    expected.length === visible.length &&
+    visible.every((v, i) => v.closed === expected[i].closed && v.source === expected[i].source)
+  )
+    return expected.map((mark, i) => ({ ...mark, start: visible[i].start, end: visible[i].end }))
+
+  // Retain only complete cards in this block, and only for the next update.
+  function normalize(mark: Mark) {
+    if (!projection || !mark.closed) return canonical(mark)
+    const shape = projection.normalized.get(mark.source) ?? previous?.get(mark.source) ?? canonical(mark)
+    projection.normalized.set(mark.source, shape)
+    return shape
+  }
+  const originals = expected.map(normalize)
+  const shown = visible.map(normalize)
   // A shared key only narrows the search. An incompatible rewrite of one
   // duplicate must not make an unrelated card appear to be out of order.
   const known = new Map<string, boolean>()
@@ -187,6 +212,7 @@ function project(
   expected: Mark[],
   running: boolean,
   reading: boolean,
+  projection?: Projection,
 ) {
   let raw = ''
   const spans: { text: Text; anchor: ChildNode; value: string; start: number; end: number }[] = []
@@ -217,17 +243,26 @@ function project(
     base = 0
   for (const group of raw.split('\0')) {
     if (group.includes('vcp-root')) {
-      const parts = splitVcpText(group, running && base + group.length === raw.length, offset => {
-        const at = base + offset
-        while (spans[span]?.end <= at) span++
-        const first = spans[span]
-        return !!first && first.start <= at && !(first.anchor instanceof HTMLParagraphElement)
-      })
+      const streaming = running && base + group.length === raw.length
+      // Decoded host paragraphs cannot introduce markup. Reuse a cursor only
+      // when every possible opening marker came from a literal text node.
+      const simple =
+        projection &&
+        streaming &&
+        !spans.some(({ anchor, value }) => anchor instanceof HTMLParagraphElement && /[<$\\~`]/.test(value))
+      const parts = simple
+        ? projection.cursor.read(group, true)
+        : splitVcpText(group, streaming, offset => {
+            const at = base + offset
+            while (spans[span]?.end <= at) span++
+            const first = spans[span]
+            return !!first && first.start <= at && !(first.anchor instanceof HTMLParagraphElement)
+          })
       for (const mark of marks(parts, base)) visible.push(mark)
     }
     base += group.length + 1
   }
-  const matched = align(expected, visible)
+  const matched = align(expected, visible, projection)
   if (matched.length) return { spans, visible: matched }
 }
 
@@ -291,6 +326,52 @@ function positionBefore(item: ChildNode, before: ChildNode, changes?: MutationRe
   else if (changes) followTranslation(item, before, changes)
 }
 
+// Keep the iframe browsing context when atomic movement is unavailable.
+// Only cross newly inserted plain paragraphs, never controls or other slots.
+function positionNative(item: ChildNode, before: ChildNode, changes?: MutationRecord[]) {
+  if (item.nextSibling === before) return
+  const parent = before.parentElement as
+    (HTMLElement & { moveBefore?(item: Node, reference: Node): void }) | null
+  if (parent?.isConnected && item.isConnected && typeof parent.moveBefore === 'function') {
+    try {
+      parent.moveBefore(item, before)
+      return
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error
+    }
+  }
+  if (!item.isConnected || !(item instanceof HTMLElement && item.querySelector('iframe'))) {
+    before.before(item)
+    return
+  }
+  if (
+    !changes ||
+    !parent ||
+    item.parentElement !== parent ||
+    !(before instanceof Text) ||
+    parent.isContentEditable ||
+    !document.getSelection()?.isCollapsed
+  )
+    return
+  const added = new Set<Node>()
+  for (const change of changes)
+    if (change.target === parent) for (const child of change.addedNodes) added.add(child)
+  const prose: ChildNode[] = []
+  for (let next = item.nextSibling; next !== before; next = next.nextSibling) {
+    if (!next || !added.has(next)) return
+    if (
+      next instanceof Text
+        ? next.data !== '\n'
+        : !(next instanceof HTMLParagraphElement) ||
+          next.attributes.length ||
+          Array.from(next.childNodes).some(node => !(node instanceof Text))
+    )
+      return
+    prose.push(next)
+  }
+  item.before(...prose)
+}
+
 function place(
   root: HTMLElement,
   node: ChatNode,
@@ -302,7 +383,16 @@ function place(
   running: boolean,
   changes?: MutationRecord[],
 ) {
-  const match = project(root, old, expected, running, reading)
+  let projection: Projection | undefined
+  if (running && !reading) {
+    projection = (old?.node.key === node.key && old.projections?.get(block)) || {
+      cursor: new MessageCursor(),
+      normalized: new Map(),
+    }
+    row.projections ??= new Map()
+    row.projections.set(block, projection)
+  }
+  const match = project(root, old, expected, running, reading, projection)
   if (!match) return
   const { spans, visible } = match
   let i = 0
@@ -365,7 +455,8 @@ function place(
     let before = anchor
     if (insert) {
       for (const item of insert.reverse()) {
-        positionBefore(item, before, reading && !running ? changes : undefined)
+        if (reading) positionBefore(item, before, !running ? changes : undefined)
+        else positionNative(item, before, changes)
         before = item
       }
     }
@@ -377,16 +468,31 @@ function place(
   }
 }
 
+function nativeMarkdown(el: HTMLElement) {
+  return (
+    el.hasAttribute('data-text-interaction-source') ||
+    Array.from(el.classList).some(name => name.endsWith('_markdown'))
+  )
+}
+
 function chatTexts(el: HTMLElement, node: ChatNode) {
   if (el.closest('[data-dsh-better-display]')) return
   const blocks = bodyBlocks(node)
     .map((b, position) => ({ kind: b.kind, text: b.text, position }))
     .filter(b => b.kind === 'text')
-  const roots = Array.from(el.querySelectorAll<HTMLElement>(official)).filter(
-    root =>
-      root.hasAttribute('data-text-interaction-source') ||
-      Array.from(root.classList).some(name => name.endsWith('_markdown')),
-  )
+  // Layout-only wrappers may be added around the native Markdown view. Keep
+  // the direct official owner and reject ambiguous or third-party subtrees.
+  const roots: HTMLElement[] = []
+  for (const owner of el.querySelectorAll<HTMLElement>(official)) {
+    candidates: for (const root of owner.querySelectorAll<HTMLElement>(markdown)) {
+      if (!nativeMarkdown(root)) continue
+      for (let wrapper: HTMLElement | null = root; wrapper !== owner; wrapper = wrapper.parentElement) {
+        if (!(wrapper instanceof HTMLDivElement) || wrapper.matches(boundary)) continue candidates
+        if (wrapper !== root && nativeMarkdown(wrapper)) return
+      }
+      roots.push(root)
+    }
+  }
   if (roots.length !== blocks.length) return
   return blocks.map((block, index) => ({
     ...block,
@@ -614,6 +720,9 @@ export function observeCards(
       'data-text-transform',
       'data-presentation-pending',
       'data-text-interaction-source',
+      'data-text-interaction-exclude',
+      'contenteditable',
+      'role',
     ],
   })
   update(all())

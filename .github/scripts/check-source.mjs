@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const skipped = new Set(['node_modules', '.git', '.npm-cache', '.DS_Store', 'Thumbs.db', '__pycache__'])
-const allowedJson = /^(?:\.prettierrc|tsconfig|(?:tests\/browser\/)?package(?:-lock)?|locale\/[\w-]+)\.json$/
+const allowedJson =
+  /^(?:\.prettierrc|tsconfig(?:\.core)?|src\/host\/tsconfig|(?:tests\/browser\/)?package(?:-lock)?|locale\/[\w-]+)\.json$/
 const sensitive = [
   /(?:^|\/)(?:agents|skill)\.md$/i,
   /(?:^|\/)(?:docs\/)?(?:maintenance|actions|release|migration|runbook|handoff)(?:[.-].*)?\.md$/i,

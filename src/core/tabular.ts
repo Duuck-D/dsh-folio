@@ -1,6 +1,8 @@
+import { tableText as messages } from './messages.ts'
 import { numeric, timeAxis, type Series } from './series.ts'
 
-type Column = 'label' | 'raw' | 'unit' | 'metric' | 'time'
+const order = ['label', 'raw', 'unit', 'metric', 'time'] as const
+export type Column = (typeof order)[number] | 'issue' | 'chart'
 interface Incoming {
   label: string
   raw: string
@@ -14,9 +16,17 @@ const names: Record<Column, string[]> = {
   unit: ['单位', 'unit'],
   metric: ['指标', '指标名', 'metric'],
   time: ['时间坐标', '坐标', 'data-x', 'x', 'time'],
+  issue: ['期号', 'issue', 'period'],
+  chart: ['图号', 'chart'],
+}
+const aliases = new Map<string, Column>()
+for (const key of Object.keys(names) as Column[]) {
+  for (const name of names[key]) aliases.set(name, key)
+}
+export function tableColumn(header: string) {
+  return aliases.get(header.toLowerCase())
 }
 export const maxSize = 1024 * 1024
-const limit = '最多导入 5,000 行、32 列。'
 
 // Inspect the first non-empty logical record, including quoted line breaks.
 function delimiter(data: string) {
@@ -39,10 +49,9 @@ function delimiter(data: string) {
 // RFC 4180 fields, with a tab delimiter for spreadsheet selections. Retain
 // trailing empty fields, signed decimals and non-numeric labels verbatim.
 export function parseRecords(text: string): string[][] {
-  if (text.length > maxSize || new TextEncoder().encode(text).length > maxSize)
-    throw Error('表格超过 1 MB，请分批导入。')
+  if (text.length > maxSize || new TextEncoder().encode(text).length > maxSize) throw Error(messages.size)
   const data = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-  if (!data.trim()) throw Error('请粘贴有项目和本期数值的表格。')
+  if (!data.trim()) throw Error(messages.empty)
   const sep = delimiter(data)
   let row: string[] = [],
     value = '',
@@ -62,50 +71,46 @@ export function parseRecords(text: string): string[][] {
       }
     } else if (c === sep || c === '\n') {
       row.push(value.trim())
-      if (row.length > 32) throw Error(limit)
+      if (row.length > 32) throw Error(messages.limit)
       value = ''
       ended = false
       if (c === '\n') {
         if (row.length > 1 || row[0]) rows.push(row)
-        if (rows.length > 5001) throw Error(limit)
+        if (rows.length > 5001) throw Error(messages.limit)
         row = []
       }
     } else if (c === '"') {
-      if (ended || value.trim()) throw Error('双引号只能包围整个字段。')
+      if (ended || value.trim()) throw Error(messages.quote)
       value = ''
       quoted = true
     } else if (ended) {
-      if (c.trim()) throw Error('引号后有多余字符，请检查分隔符。')
+      if (c.trim()) throw Error(messages.trailing)
     } else value += c
   }
-  if (quoted) throw Error('CSV 中的双引号没有闭合。')
-  if (!rows.length) throw Error('请粘贴有项目和本期数值的表格。')
+  if (quoted) throw Error(messages.unclosed)
+  if (!rows.length) throw Error(messages.empty)
   return rows
 }
 
 export function parseTable(text: string): Incoming[] {
   const rows = parseRecords(text)
   const header = rows[0]
-  const order = Object.keys(names) as Column[]
-  const fields = header.map(cell => order.find(key => names[key].includes(cell.toLowerCase())))
+  const fields = header.map(tableColumn)
   const named = fields.includes('label') && fields.includes('raw')
   if (named) {
-    if (header.includes('期号')) throw Error('含期号的表格请使用「批量做下一期」。')
-    if (order.some(key => fields.filter(value => value === key).length > 1))
-      throw Error('列名重复，请保留唯一的项目、读数、单位、指标和坐标列。')
+    if (fields.includes('issue')) throw Error(messages.batch)
+    if (order.some(key => fields.filter(value => value === key).length > 1)) throw Error(messages.duplicate)
     rows.shift()
   }
-  if (!rows.length) throw Error('表头下没有数据。')
-  if (rows.length > 5000) throw Error(limit)
-  if (header.length < 2 || (!named && header.length > order.length))
-    throw Error('无表头时依次提供项目、本期、单位、指标和时间坐标，至少前两列。')
+  if (!rows.length) throw Error(messages.noRows)
+  if (rows.length > 5000) throw Error(messages.limit)
+  if (header.length < 2 || (!named && header.length > order.length)) throw Error(messages.noHeader)
   return rows.map((values, index) => {
-    if (values.length !== header.length)
-      throw Error('第 ' + (index + (named ? 2 : 1)) + ' 行列数不一致。缺值请留空单元格。')
+    if (values.length !== header.length) throw Error(messages.width(index + (named ? 2 : 1)))
     const item: Incoming = { label: '', raw: '' }
     values.forEach((cell, i) => {
       const key = named ? fields[i] : order[i]
-      if (key) item[key] = cell
+      if (key && key !== 'chart' && key !== 'issue') item[key] = cell
     })
     return item
   })
@@ -160,19 +165,18 @@ export function reconcileImport(series: Series, data: Incoming[]) {
     const index = positions.get(label)
     const conflict = (reason: string) => conflicts.push({ label, raw, reason })
     const x = time ? numeric(time) : undefined
-    if (!label) conflict('标签为空')
-    else if (incoming.get(label)! > 1 || existing.get(label)! > 1) conflict('标签重复，无法唯一定位')
-    else if (metric && metric !== expectedMetric) conflict('指标不同（' + metric + '）')
-    else if (unit && norm(unit) !== expectedUnit) conflict('单位不同（' + unit + '）')
-    else if (raw && !Number.isFinite(numeric(raw))) conflict('数值无效')
-    else if (trend && axis.invalid) conflict('原图时间坐标无效')
-    else if (x !== undefined && (!trend || !axis.custom || !Number.isFinite(x)))
-      conflict('时间坐标无效或口径不同')
+    if (!label) conflict(messages.emptyLabel)
+    else if (incoming.get(label)! > 1 || existing.get(label)! > 1) conflict(messages.duplicateLabel)
+    else if (metric && metric !== expectedMetric) conflict(messages.metric(metric))
+    else if (unit && norm(unit) !== expectedUnit) conflict(messages.unit(unit))
+    else if (raw && !Number.isFinite(numeric(raw))) conflict(messages.invalidValue)
+    else if (trend && axis.invalid) conflict(messages.invalidAxis)
+    else if (x !== undefined && (!trend || !axis.custom || !Number.isFinite(x))) conflict(messages.invalidTime)
     else if (index !== undefined) {
-      if (x !== undefined && series.rows[index].time !== x) conflict('同名时间点的坐标不同')
+      if (x !== undefined && series.rows[index].time !== x) conflict(messages.timeMismatch)
       else matches.push({ label, raw, index })
     } else if (trend && axis.custom && (x === undefined || times.has(x) || addedTimes.get(x)! > 1)) {
-      conflict('新增时间点需有唯一坐标')
+      conflict(messages.uniqueTime)
     } else additions.push({ label, raw, time: x })
   }
   const missing = labels.flatMap((label, index) => (incoming.has(label) ? [] : [{ label, index }]))

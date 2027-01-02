@@ -52,7 +52,7 @@ export function forAuraBot(input: Audience | undefined, getPresets: () => Preset
 
 // An AuraBot-managed turn can also use a custom preset. At assembly time the
 // scoped context identifies it even without the standard aurabot-* preset IDs.
-export function guardContext(section: string, managed: Set<string>): Assemble {
+export function guardContext(section: string, remember: (id: string, bot: boolean) => void): Assemble {
   return async (_input, context, next) => {
     const output = await next()
     const bot = output.contexts?.some(item => item.name === 'aurabot-context')
@@ -60,10 +60,7 @@ export function guardContext(section: string, managed: Set<string>): Assemble {
     // assembly releases it. No prompt text, messages or agent objects are retained.
     const session = context?.session ?? context?.agent?.session ?? context?.scope?.session
     const id = session?.id ?? session?.header?.id
-    if (id) {
-      if (bot) managed.add(id)
-      else managed.delete(id)
-    }
+    if (id && Array.isArray(output.contexts)) remember(id, !!bot)
     if (!bot) return output
     // Blank only our own contribution, preserving DSH's supersession semantics.
     // Never mutate shared definitions or the presentation of another session.

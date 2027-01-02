@@ -1,7 +1,16 @@
 import * as React from 'react'
 import { Icon } from '../client/icon.tsx'
-import { numeric, readSeries } from '../core/series.ts'
-import { editableCopy, targetForElement, targets, type Target } from './regions.ts'
+import { numeric } from '../core/series.ts'
+import { readSeries } from '../renderer/read-series.ts'
+import {
+  editableCopy,
+  hexColor,
+  selectionElement,
+  syncChartPaint,
+  targetForElement,
+  targets,
+  type Target,
+} from './regions.ts'
 
 const palettes = [
   ['奶油纸', '#fffdf7', '#183c4b', '#177b80'],
@@ -46,6 +55,26 @@ interface Controls extends Form {
 function choice(value: string, sizes: readonly number[]) {
   return sizes.some(n => value === n + 'px') ? value : ''
 }
+
+function TextInk({ target, apply }: { target: Target; apply: (value: string) => void }) {
+  const field = React.useRef<HTMLInputElement>(null)
+  React.useLayoutEffect(() => {
+    const input = field.current!
+    const preview = input.closest('.rv-editor')?.querySelector('.rv-paper .fl-preview')?.shadowRoot
+    const selected = preview?.querySelector('[data-folio-region="' + target.id + '"]')
+    input.value = (selected && hexColor(getComputedStyle(selected).color)) || '#000000'
+  }, [target])
+  React.useLayoutEffect(() => {
+    // React also maps the continuous input events to onChange. Let the
+    // native picker own the drag and record only the committed color.
+    const input = field.current!
+    const commit = () => apply(input.value)
+    input.addEventListener('change', commit)
+    return () => input.removeEventListener('change', commit)
+  }, [apply])
+  return <input ref={field} type="color" aria-label="文字颜色" data-workspace="ink" />
+}
+
 function ChartBuilder({
   initial,
   create,
@@ -163,15 +192,15 @@ export function Tools({
   update,
   locked,
 }: Controls) {
-  const { copy, element } = editableCopy(root, target)
+  const element = selectionElement(root, target)
   const text = 'text' in target.region
   const movable =
-    element.parentElement === copy &&
+    element.parentElement === root &&
     !element.querySelector('[data-folio-bind]') &&
     !element.matches('[data-folio-bind]')
   const before = element.previousElementSibling
   const after = element.nextElementSibling
-  const simple = standalone && !copy.querySelector('[data-folio-bind]')
+  const simple = standalone && !root.querySelector('[data-folio-bind]')
   const chart =
     simple &&
     target.region.kind === 'chart' &&
@@ -179,15 +208,17 @@ export function Tools({
     element instanceof HTMLElement
       ? element
       : undefined
-  function commit(label: string, next = target.id) {
+  function commit(copy: HTMLElement, label: string, next = target.id) {
     change(copy.outerHTML, label, next)
   }
   function style(which: 'card' | 'target', prop: string, value: string) {
+    const { copy, element } = editableCopy(root, target)
     const node = which === 'card' ? copy : element
     node.style.setProperty(prop, value, 'important')
-    commit('调整版式')
+    commit(copy, '调整版式')
   }
   function append(kind: 'title' | 'text' | 'art') {
+    const { copy } = editableCopy(root, target)
     let added: Element
     if (kind === 'art') {
       const sheet = new DOMParser().parseFromString(landscape, 'image/svg+xml')
@@ -197,10 +228,11 @@ export function Tools({
       added.textContent = kind === 'title' ? '小标题' : '补充一段文字。'
     }
     copy.append(added)
-    commit('插入素材', targets(copy).at(-1)?.id)
+    commit(copy, '插入素材', targets(copy).at(-1)?.id)
   }
   function newChart(kind: 'bars' | 'trend', metric: string, unit: string, rows: [string, string][]) {
-    const group = chart || copy.ownerDocument.createElement('div')
+    const { copy, element } = editableCopy(root, target)
+    const group = chart ? (element as HTMLElement) : copy.ownerDocument.createElement('div')
     group.classList.add('folio-native-plot')
     group.removeAttribute('data-folio-' + (kind === 'bars' ? 'trend' : 'bars'))
     group.setAttribute('data-folio-' + kind, unit)
@@ -214,16 +246,18 @@ export function Tools({
       }),
     )
     if (!chart) copy.append(group)
-    commit('图表', chart ? target.id : targets(copy).at(-1)?.id)
+    else syncChartPaint(copy, group)
+    commit(copy, '图表', chart ? target.id : targets(copy).at(-1)?.id)
   }
   function move(direction: number) {
+    const { copy, element } = editableCopy(root, target)
     if (direction === 0) element.remove()
-    if (direction < 0) before!.before(element)
-    if (direction > 0) after!.after(element)
+    if (direction < 0) element.previousElementSibling!.before(element)
+    if (direction > 0) element.nextElementSibling!.after(element)
     const list = targets(copy)
     if (!list.length) return error('请至少保留一个可编辑区域。')
     const selected = targetForElement(list, element)
-    commit('调整顺序', selected?.id || list[0].id)
+    commit(copy, '调整顺序', selected?.id || list[0].id)
   }
   if (insert)
     return (
@@ -264,10 +298,11 @@ export function Tools({
               title={name}
               style={{ background: paper, color: ink, borderColor: accent }}
               onClick={() => {
+                const { copy } = editableCopy(root, target)
                 copy.style.setProperty('background', paper, 'important')
                 copy.style.setProperty('color', ink, 'important')
                 copy.style.setProperty('--vcp-accent', accent)
-                commit('纸张与文字')
+                commit(copy, '纸张与文字')
               }}
             >
               {name}
@@ -286,7 +321,7 @@ export function Tools({
             {label}
             <select
               data-workspace={property}
-              value={choice(copy.style.getPropertyValue(property), values)}
+              value={choice(root.style.getPropertyValue(property), values)}
               onChange={e => style('card', property, e.currentTarget.value)}
             >
               <option value="" disabled>
@@ -337,12 +372,7 @@ export function Tools({
             </label>
             <label className="rv-label">
               文字颜色
-              <input
-                type="color"
-                aria-label="文字颜色"
-                data-workspace="ink"
-                onChange={e => style('target', 'color', e.currentTarget.value)}
-              />
+              <TextInk target={target} apply={value => style('target', 'color', value)} />
             </label>
           </div>
         </>

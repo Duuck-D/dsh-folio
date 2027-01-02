@@ -8,6 +8,7 @@ import {
   type ThemeInput,
 } from '../core/model.ts'
 import type { StudioProps } from '../core/studio.ts'
+import { newId } from '../client/library.ts'
 import { Icon } from '../client/icon.tsx'
 import { Modal } from './modal.tsx'
 import { Palette } from './palette.tsx'
@@ -83,24 +84,42 @@ export function Editor(props: Props) {
   const layout = (patch: Appearance) => change({ appearance: { ...data.appearance, ...patch } })
 
   const active = React.useRef(true)
-  React.useEffect(() => {
+  const pending = React.useRef<AbortController>()
+  React.useLayoutEffect(() => {
     active.current = true
     return () => {
       active.current = false
+      pending.current?.abort()
     }
   }, [])
+  function cancel() {
+    const current = pending.current
+    if (!current) return
+    pending.current = undefined
+    current.abort()
+    generate(false)
+    note('已停止生成，保留原草稿。')
+  }
   async function draft() {
+    if (pending.current) return
     const text = idea.current?.value.trim()
     if (!text) {
       note('请先描述希望的卡片样式')
       idea.current?.focus()
       return
     }
+    const requestId = newId()
+    const current = new AbortController()
+    const { signal } = current
+    pending.current = current
+    // Some transports ignore AbortSignal. Also stop the matching host job.
+    const stop = () => void call('cancel-draft', { requestId }).catch(() => {})
+    signal.addEventListener('abort', stop, { once: true })
     generate(true)
     note('正在向 DSH 请求草稿…')
     try {
-      const next = await call('ai-generate', { idea: text })
-      if (!active.current) return
+      const next = await call('ai-generate', { idea: text, requestId }, signal)
+      if (!active.current || signal.aborted) return
       const visual = catalog.visualFor({ ...next, slug: previewSlug, fonts: '' })
       change({
         ...next,
@@ -111,9 +130,13 @@ export function Editor(props: Props) {
       })
       note('已生成草稿，可继续编辑。保存后才会写入风格库。')
     } catch (e) {
-      note('生成失败 · ' + errorText(e))
+      if (!signal.aborted && active.current) note('生成失败 · ' + errorText(e))
     } finally {
-      if (active.current) generate(false)
+      signal.removeEventListener('abort', stop)
+      if (pending.current === current) {
+        pending.current = undefined
+        if (active.current) generate(false)
+      }
     }
   }
   async function submit() {
@@ -170,25 +193,33 @@ export function Editor(props: Props) {
                 {field('名称', 'name', '我的风格')}
                 {field('文件标识', 'slug', '留空将根据名称生成')}
               </div>
-              <div className="aes-ai">
-                <label className="aes-field-label" htmlFor={__FOLIO_ID__ + '-idea'}>
-                  <Icon name="spark" />用 DSH 模型起草
-                </label>
-                <div className="aes-inline">
-                  <textarea
-                    className="aes-input aes-ta"
-                    id={__FOLIO_ID__ + '-idea'}
-                    ref={idea}
-                    maxLength={8000}
-                    placeholder="例如，给读书摘要用的淡绿纸张和宋体标题"
-                  />
-                  <button className="aes-btn" type="button" onClick={() => void draft()} disabled={generating}>
-                    {generating ? '生成中…' : '生成草稿'}
-                  </button>
-                </div>
-                <small>只发送上方描述给 DSH 的首个可用模型，可能产生费用。成功后会替换当前草稿。</small>
-                {message && <div role="status">{message}</div>}
+            </fieldset>
+            <div className="aes-ai">
+              <label className="aes-field-label" htmlFor={__FOLIO_ID__ + '-idea'}>
+                <Icon name="spark" />用 DSH 模型起草
+              </label>
+              <div className="aes-inline">
+                <textarea
+                  className="aes-input aes-ta"
+                  id={__FOLIO_ID__ + '-idea'}
+                  ref={idea}
+                  disabled={saving || generating}
+                  maxLength={8000}
+                  placeholder="例如，给读书摘要用的淡绿纸张和宋体标题"
+                />
+                <button
+                  className="aes-btn"
+                  type="button"
+                  onClick={generating ? cancel : () => void draft()}
+                  disabled={saving}
+                >
+                  {generating ? '停止生成' : '生成草稿'}
+                </button>
               </div>
+              <small>只发送上方描述给 DSH 的首个可用模型，可能产生费用。成功后会替换当前草稿。</small>
+              {message && <div role="status">{message}</div>}
+            </div>
+            <fieldset disabled={saving || generating}>
               <div className="aes-section">
                 <h3>配色</h3>
                 <Palette catalog={catalog} colors={data.colors} set={colors => change({ colors })} />

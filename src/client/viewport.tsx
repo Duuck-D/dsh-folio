@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { papers } from './surface.tsx'
 import { holdReaderRow, watchReaderRow } from './reader-layout.ts'
 
 type Observe = (visible: boolean) => void
@@ -57,16 +58,16 @@ export function InView({
         timer = window.setTimeout(() => {
           if (
             el.matches(':focus-within') ||
-            el.querySelector('.vcp-full,iframe,.vcp-source,.vcp-run,[data-folio-customized],[aria-busy=true]')
+            el.querySelector(
+              '.vcp-full,iframe,.vcp-source,.vcp-confirm,[data-folio-customized],[aria-busy=true]',
+            )
           )
             return
-          const shadow = el.querySelector('[data-vcp-card]')?.shadowRoot
-          // A plotted trend can rebuild its initially closed data table. Author
-          // disclosures and fallback tables may have been closed by the reader.
+          const paper = el.querySelector('[data-vcp-card]')
           if (
-            shadow?.querySelector(
-              'input,textarea,select,details[open],details:not([data-folio-readings="chart"])',
-            )
+            paper &&
+            (paper.shadowRoot?.querySelector('input,textarea,select,iframe') ||
+              papers.get(paper)?.disclosuresChanged())
           )
             return
           const measured = parseFloat(el.style.getPropertyValue('--fo-row-height')) || el.offsetHeight

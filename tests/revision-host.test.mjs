@@ -419,7 +419,7 @@ test('模型准备期间若切换会话、预设、路由或推理强度，选�
 })
 
 test('模型返回后复核路由、会话和托管上下文，切换时丢弃建议', async t => {
-  const { state, suggest, context } = await fixture(t)
+  const { state, suggest, context, call } = await fixture(t)
   state.stream = () => {
     state.route.model = 'new-model'
   }
@@ -432,6 +432,136 @@ test('模型返回后复核路由、会话和托管上下文，切换时丢弃�
   state.stream = () => context('aurabot-context')
   rejected(await suggest(), 'forbidden')
   assert.equal(state.sent.length, 3)
+  // These fixtures share the same home and session across plugin restarts.
+  assert.deepEqual(await call('reuse-access', { sessionId: active }), { blocked: true })
+  await context('web')
+  assert.equal((await call('reuse-access', { sessionId: active })).blocked, false)
+})
+
+test('局部建议按各块最终正文计长，覆盖、撤回及重复传输仍有上限', async t => {
+  const { state, suggest } = await fixture(t)
+  const text = reply.padEnd(16_384)
+  state.chunks = [delta(text.slice(0, 4)), delta(text.slice(4)), end(text), done]
+  assert.deepEqual(await suggest(), proposal)
+  state.chunks = [
+    { ...delta('private'), index: 0 },
+    { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'private' } },
+    delta('wrong'),
+    end(reply),
+    { ...end(' '.repeat(16_384 - reply.length)), index: 2 },
+    done,
+  ]
+  assert.deepEqual(await suggest(), proposal)
+  for (const chunks of [
+    [delta(text + ' '), done],
+    [end(text), { ...end(' '), index: 2 }, done],
+    [...Array(5).fill(end(text)), done],
+  ]) {
+    state.chunks = chunks
+    rejected(await suggest(), 'parse-error')
+  }
+})
+
+test('风格草稿按最终正文计长，移除推理块中的暂存文字并保留无类型增量支持', async t => {
+  const { state, call } = await fixture(t)
+  const generate = () => call('ai-generate', { idea: '水色' })
+  const text = '{"name":"水色"}'.padEnd(256_000)
+  state.chunks = [
+    { ...delta('{"name":"private"}'), index: 0 },
+    { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'private' } },
+    delta(text),
+    end(text),
+    done,
+  ]
+  assert.equal((await generate()).name, '水色')
+  state.chunks = [{ text: '{"name":' }, { text: '"水色"}' }, done]
+  assert.equal((await generate()).name, '水色')
+  state.chunks = [delta(text.slice(0, 4)), end(text + ' '), done]
+  rejected(await generate(), 'parse-error')
+})
+
+test('风格生成只发送描述和受支持参数，拒绝临时改投、工具请求与不完整结果', async t => {
+  const { state, call } = await fixture(t)
+  const generate = () => call('ai-generate', { idea: ' 水色 ' })
+  const text = end('{"name":"水色"}')
+  state.chunks = [text, done]
+  state.override = { stop: ['==='], reasoningEffort: 'low', toolChoice: 'private' }
+  assert.equal((await generate()).name, '水色')
+  const [sent] = state.sent
+  assert.equal(sent.provider, 'wrong-provider')
+  assert.equal(sent.model, 'wrong-model')
+  assert.equal(sent.reasoningEffort, 'low')
+  assert.deepEqual(sent.stop, ['==='])
+  assert.equal(sent.messages.length, 1)
+  assert.deepEqual(sent.messages[0].content, [{ type: 'text', text: '水色' }])
+  for (const field of ['toolChoice', 'tools', 'toolHistory', 'sessionId']) assert(!Object.hasOwn(sent, field))
+  assert.doesNotMatch(JSON.stringify(sent), /private/)
+  for (const key of ['provider', 'model']) {
+    state.override = { [key]: 'private' }
+    rejected(await generate(), 'route-changed')
+  }
+  assert.equal(state.sent.length, 1)
+  state.override = {}
+  for (const chunks of [
+    [text],
+    [text, { type: 'finish', reason: { kind: 'max-tokens' } }],
+    [text, { type: 'tool-call-delta', argumentsDelta: 'private' }, done],
+    [text, { type: 'block-end', block: { type: 'tool-call', name: 'private' } }, done],
+  ]) {
+    state.chunks = chunks
+    rejected(await generate(), 'llm-error')
+  }
+})
+
+test('风格草稿允许提前取消、准备时停止和连接中止，迟到的准备结果不得发给模型', async t => {
+  const { state, call } = await fixture(t)
+  const id = () => randomUUID().replaceAll('-', '')
+  const generate = (requestId, signal) => call('ai-generate', { idea: '水色', requestId }, signal)
+  const cancel = requestId => call('cancel-draft', { requestId })
+  rejected(await generate(''), 'bad-request')
+  rejected(await cancel(undefined), 'bad-request')
+  const early = id()
+  assert.equal(await cancel(early), false)
+  rejected(await generate(early), 'cancelled')
+  assert.equal(state.enumerations, 0)
+
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  t.after(release.resolve)
+  state.prepare = signal => {
+    entered.resolve(signal)
+    return release.promise
+  }
+  const key = id()
+  const pending = generate(key)
+  const signal = await entered.promise
+  rejected(await generate(key), 'duplicate')
+  assert.equal(await cancel(id()), false)
+  assert(!signal.aborted)
+  assert.equal(await cancel(key), true)
+  rejected(await pending, 'cancelled')
+  assert(signal.aborted)
+  release.resolve()
+  await turn()
+  assert.equal(state.sent.length, 0)
+
+  const streaming = Promise.withResolvers()
+  const delay = Promise.withResolvers()
+  t.after(delay.resolve)
+  state.stream = options => {
+    streaming.resolve(options.signal)
+    return delay.promise
+  }
+  const transport = new AbortController()
+  const second = generate(id(), transport.signal)
+  const model = await streaming.promise
+  transport.abort()
+  rejected(await second, 'cancelled')
+  assert(model.aborted)
+  delay.resolve()
+  await turn()
+  state.chunks = [end('{"name":"水色"}'), done]
+  assert.equal((await generate(id())).name, '水色')
 })
 
 test('错误、截断、工具请求、超长和范围外建议均不生效，错误不包含模型原文或内部信息', async t => {

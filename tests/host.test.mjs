@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
+import { Writable } from 'node:stream'
+import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { EventEmitter, once } from 'node:events'
 import childProcess, { spawn } from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
@@ -224,7 +226,7 @@ test('作品库标识来自当前 DSH 实例，切换会话和连接不会改变
     assert.deepEqual(await access('second'),accessOne)
     assert.deepEqual((await connectionCall('reuse-access',{sessionId:'web'})).value,accessOne)
     const base={sessionId:'web',expectedLibraryId:accessOne.libraryId,request:{op:'revision'}}
-    assert.deepEqual(await rpc('vault-read',base),{revision:0,entries:[]})
+    assert.deepEqual(await rpc('vault-read',base),{revision:0,entries:[],domains:{works:0,templates:0,editions:0,stars:0}})
     assert.equal((await rpc('vault-read',{...base,expectedLibraryId:'0'.repeat(64)})).error.code,'forbidden')
     assert.equal((await rpc('vault-read',{...base,owner:'forged'})).error.code,'bad-request')
     for (const id of ['', '.', '..', '../escape', 'missing', 'bad\0id', 'web ']) {
@@ -413,6 +415,118 @@ test('管理员配置的同名字体覆盖内置字体时，导出不把外部�
   assert.equal(await res.text(),'personal')
 })
 
+// fetch transparently decodes compressed bytes. Use the actual wire body
+// here so a wrong length, coding or cache validator cannot go unnoticed.
+async function assetBytes(rel, accept, method = 'GET', tag) {
+  const headers = {}
+  if (accept !== undefined) headers['Accept-Encoding'] = accept
+  if (tag) headers['If-None-Match'] = tag
+  const req = request(origin + channel + '/' + rel, { method, headers })
+  const response = once(req, 'response')
+  req.end()
+  const [res] = await response
+  const chunks = []
+  for await (const chunk of res) chunks.push(chunk)
+  return { status: res.statusCode, headers: res.headers, data: Buffer.concat(chunks) }
+}
+
+test('脚本和样式协商 Brotli、gzip 和原文，HEAD 与条件读取使用所选表示的验证标记', async () => {
+  for (const name of ['app.js', 'app.css']) {
+    const rel = 'vendor/' + name + '?v=1'
+    const plain = Buffer.from('/* 画页 */\n'.repeat(500))
+    const asset = file('assets/vendor', name)
+    await writeFile(asset, plain)
+    const raw = await assetBytes(rel)
+    assert.deepEqual(raw.data, plain)
+    assert.equal(raw.headers['content-length'], String(plain.length))
+    assert.equal(raw.headers['cache-control'], 'private, no-cache')
+    assert.match(raw.headers.vary, /accept-encoding/i)
+    const tags = new Set([raw.headers.etag])
+    for (const [accept, coding, decode] of [
+      ['gzip, Br', 'br', brotliDecompressSync],
+      ['gzip; q=0.8, br;q=0.5', 'gzip', gunzipSync],
+    ]) {
+      const body = await assetBytes(rel, accept, 'GET', raw.headers.etag)
+      assert.equal(body.status, 200)
+      assert.equal(body.headers['content-encoding'], coding)
+      assert.equal(body.headers['content-length'], undefined)
+      assert.ok(body.data.length < plain.length)
+      assert.deepEqual(decode(body.data), plain)
+      const tag = body.headers.etag
+      assert.ok(tag && !tags.has(tag))
+      tags.add(tag)
+      for (const [method, condition, status] of [['HEAD', undefined, 200], ['HEAD', tag, 304],
+        ['GET', '"other", ' + tag.slice(2), 304]]) {
+        const empty = await assetBytes(rel, accept, method, condition)
+        assert.equal(empty.status, status)
+        assert.equal(empty.data.length, 0)
+        assert.equal(empty.headers.etag, tag)
+        assert.equal(empty.headers['content-encoding'], coding)
+        assert.equal(empty.headers['content-length'], undefined)
+        assert.match(empty.headers.vary, /accept-encoding/i)
+      }
+    }
+    await writeFile(asset, 'changed')
+    const changed = await assetBytes(rel, 'identity', 'GET', raw.headers.etag)
+    assert.equal(changed.status, 200)
+    assert.equal(changed.data.toString(), 'changed')
+  }
+})
+
+test('编码质量与通配符尊重拒绝项，仅内容散列分块长期缓存，自备字体不压缩或缓存', async () => {
+  const rel = 'vendor/charts/folio-abcd1234.js'
+  await mkdir(file('assets/vendor/charts'), { recursive: true })
+  await writeFile(file('assets', rel), 'export default 1;'.repeat(100))
+  for (const [header, coding] of [
+    ['', undefined], ['*;q=0, identity;q=1', undefined],
+    ['gzip;q=0.4, identity;q=0.8', undefined], ['br;q=0, gzip;q=0', undefined],
+    ['br;q=0, *;q=0.9', 'gzip'], ['*;q=0, br;q=0.1', 'br'],
+  ]) {
+    const response = await assetBytes(rel, header)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers['content-encoding'], coding)
+    assert.match(response.headers['cache-control'], /private, max-age=\d+, immutable/)
+  }
+  for (const header of ['*;q=0', 'identity;q=0, deflate', 'gzip;q=0, br;q=0, identity;q=0, *']) {
+    const rejected = await assetBytes(rel, header, 'HEAD', '*')
+    assert.equal(rejected.status, 406)
+    assert.equal(rejected.headers['cache-control'], 'no-store')
+  }
+  const small = await assetBytes('vendor/card.js', 'identity;q=0, gzip')
+  assert.equal(small.headers['content-encoding'], 'gzip')
+  assert.equal(gunzipSync(small.data).toString(), 'const card = 1')
+  const font = await assetBytes('fonts/demo.woff2', 'br, gzip', 'GET', '*')
+  assert.equal(font.headers['cache-control'], 'private, no-store')
+  assert.equal(font.headers.etag, undefined)
+  assert.equal(font.headers['content-encoding'], undefined)
+  assert.equal(font.data.toString(), 'external')
+  assert.equal((await assetBytes('fonts/demo.woff2', 'identity;q=0, br')).status, 406)
+})
+
+test('资源开始传输后撤销连接，停止压缩并销毁未发完的响应', async () => {
+  const url = channel + '/vendor/vcp-themes.js'
+  const lifetime = new AbortController()
+  const res = new Writable({
+    write(_chunk, _format, done) {
+      lifetime.abort()
+      done()
+    },
+  })
+  res.appendHeader = () => {}
+  res.writeHead = (code, headers) => {
+    assert.equal(code, 200)
+    assert.equal(headers['Content-Encoding'], 'gzip')
+    res.headersSent = true
+  }
+  await routes.get(channel + '/vendor')(
+    { url, method: 'GET', headers: { 'accept-encoding': 'gzip' } },
+    res,
+    { principal: peer.principal, signal: lifetime.signal },
+  )
+  assert.ok(lifetime.signal.aborted && res.destroyed && !res.writableFinished)
+  assert.equal((await get(url, { method: 'HEAD' })).status, 200)
+})
+
 test('本地资源支持 GET、HEAD 和缓存验证，拒绝越界、无效编码和未允许的文件',async()=>{
   const url='/dsh-folio/vendor/card.js?v=1'
   const response=await get(url)
@@ -576,13 +690,16 @@ test('开启美学注入时在工具说明之后主动汇报结果，保持用�
       await rpc('set-style',{style,activate:true})
       const text=prompt.text()
       assert.equal(text.match(/<div id="vcp-root">/g)?.length,1)
-      for(const word of ['最终回复','主动','任务结果','验收','数据对比','Markdown 表格','简单问答','用户指定格式优先','文件链接','代码围栏','桌面对话','首屏','单位和异常','并排分栏','窄屏','标题20–28px','数字28–36px','勿裁切'])assert.ok(text.includes(word),word)
+      for(const word of ['最终回复','主动','任务结果','验收','数据对比','Markdown 表格','简单问答','用户指定格式优先','文件链接','代码围栏','桌面对话','首屏','单位和异常','并排分栏','窄屏','勿裁切','有上期读数才填 data-previous'])assert.ok(text.includes(word),word)
+      assert.equal(text.match(/用户[^。]*优先/g)?.length,1)
+      if (!style) assert.match(text,/标题20–28px，数字28–36px，内边距12–20px/)
       assert.doesNotMatch(text,/仅在用户要求|需要卡片时/)
       assert.equal(prompt.text({session:{header:{agentPreset:'aurabot-private'}}}),'')
     }
     await rpc('set-state',{render:true,aesthetic:false})
     assert.match(prompt.text(),/vcp-root/)
     assert.doesNotMatch(prompt.text(),/主动|任务结果/)
+    assert.match(prompt.text(),/有上期读数才填 data-previous/)
     await rpc('set-state',{render:false,aesthetic:false})
     assert.equal(prompt.text(),'')
   }finally{
@@ -612,6 +729,9 @@ test('19 套内置风格的色板、预览和提示词一致，包含上游用�
     }
     assert(!text.includes(root))
     assert(text.includes('data-vcp-style="'+slug+'"'))
+    assert(text.includes('标题 '+theme.size+'px'))
+    assert.doesNotMatch(text,/标题20–28px|数字28–36px|内边距12–20px/)
+    assert.match(text,/有上期读数才填 data-previous/)
     assert(text.length<1000,slug+" 固定风格提示 "+text.length+" 字符")
   }
   await rpc('set-state',{render:true,aesthetic:false})
@@ -689,6 +809,8 @@ test('保存个人模板保留以零为值的圆角、参考结构和排版，�
   await rpc('set-style',{style:item.slug,activate:true})
   assert.match(prompt.text(),/data-vcp-style="notion-doc"/)
   assert.match(prompt.text(),/标题 27px/)
+  assert.match(prompt.text(),/内边距 26px/)
+  assert.doesNotMatch(prompt.text(),/标题20–28px|数字28–36px|内边距12–20px/)
   assert.match(prompt.text(),/圆角 0px/)
   const colors=['#FFFFFF','#152E4F','#152E4F','#B2CDDA']
   await rpc('update-style',{...item,appearance:undefined,desc:'更新描述',colors})

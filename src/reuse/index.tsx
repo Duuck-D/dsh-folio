@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useDialog } from '../client/dialog.ts'
 import { Cover, Icon } from '../client/icon.tsx'
 import { newId } from '../client/library.ts'
 import type { CardFrame } from '../core/ports.ts'
@@ -31,28 +32,8 @@ export function Workbench(props: Props) {
       ? { mode, frame: card?.frame }
       : undefined,
   )
-  const dialog = React.useRef<HTMLDialogElement>(null)
   const dismiss = () => (overlay && start ? open(undefined) : close())
-  const escape = React.useRef(dismiss)
-  escape.current = dismiss
-  React.useLayoutEffect(() => {
-    const el = dialog.current!
-    const origin = document.activeElement
-    el.showModal()
-    const keys = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        escape.current()
-      }
-    }
-    document.addEventListener('keydown', keys, true)
-    return () => {
-      document.removeEventListener('keydown', keys, true)
-      el.close()
-      if (origin instanceof HTMLElement && origin.isConnected) origin.focus({ preventScroll: true })
-    }
-  }, [])
+  const dialog = useDialog(dismiss)
   React.useLayoutEffect(() => {
     const el = dialog.current!
     const focus = overlay
@@ -74,6 +55,7 @@ export function Workbench(props: Props) {
               : '做下一期'
   return (
     <dialog
+      data-folio-dialog=""
       className="vcp-reuse"
       ref={dialog}
       aria-label={label}

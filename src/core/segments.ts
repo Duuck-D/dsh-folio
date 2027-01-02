@@ -27,7 +27,7 @@ function tagAt(source: string, start: number): Tag | null | undefined {
     else if (c === '<') return null
     else if (c === '>')
       return {
-        name: match[2].toLowerCase(),
+        name: match[2]!.toLowerCase(),
         closing: !!match[1],
         attrs: source.slice(begin.lastIndex, i),
         end: i + 1,
@@ -39,7 +39,7 @@ function tagAt(source: string, start: number): Tag | null | undefined {
 function attr(tag: Tag, key: string): string {
   const fields = /([^\s=/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g
   for (const m of tag.attrs.matchAll(fields)) {
-    if (m[1].toLowerCase() === key) return m[2] ?? m[3] ?? m[4] ?? ''
+    if (m[1]!.toLowerCase() === key) return m[2] ?? m[3] ?? m[4] ?? ''
   }
   return ''
 }
@@ -62,6 +62,9 @@ interface Boundary {
   depth: number
   pos: number
   raw?: string
+  // Only marked cards can be interrupted by an outer Markdown example.
+  preDepth?: number
+  fence?: number
 }
 
 // Save the exact lexical state for an unfinished card. When a raw text
@@ -81,7 +84,23 @@ function advance(source: string, state: Boundary): number {
       state.raw = undefined
       continue
     }
-    const left = source.indexOf('<', state.pos)
+    let left: number
+    if (state.preDepth === 0) {
+      // Check fences only in ordinary text, never in a tag, preformatted
+      // example, comment or raw text. A fenced </div> cannot close this card.
+      cardToken.lastIndex = state.pos
+      const next = cardToken.exec(source)
+      if (!next) {
+        // A partial fence or list marker can continue in the next delta.
+        state.pos = Math.max(state.pos, source.lastIndexOf('\n') + 1)
+        break
+      }
+      if (next[1]) {
+        state.fence = next.index
+        return -1
+      }
+      left = next.index
+    } else left = source.indexOf('<', state.pos)
     if (left < 0) {
       state.pos = source.length
       break
@@ -101,6 +120,8 @@ function advance(source: string, state: Boundary): number {
       continue
     }
     state.pos = tag.end
+    if (tag.name === 'pre' && state.preDepth !== undefined)
+      state.preDepth = Math.max(0, state.preDepth + (tag.closing ? -1 : 1))
     if (tag.name === state.root) {
       if (tag.closing && --state.depth === 0) return tag.end
       if (!tag.closing && state.root !== 'html') state.depth++
@@ -126,7 +147,7 @@ function marked(tag: Tag) {
   while (field.lastIndex < attrs.length) {
     const m = field.exec(attrs)
     if (!m) return false
-    if (m[1].toLowerCase() !== 'id') continue
+    if (m[1]!.toLowerCase() !== 'id') continue
     if (found || (m[2] ?? m[3] ?? m[4]) !== 'vcp-root') return false
     found = true
   }
@@ -151,6 +172,7 @@ function skipExample(text: string, tag: Tag) {
 // A list marker or indentation may precede a fence. Protect the whole
 // example even when its contents are less indented than its opening line.
 const fenceLine = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(\x60{3,}|~{3,})/m
+const cardToken = new RegExp('<|' + fenceLine.source, 'gm')
 const htmlStart = /^ {0,3}(<[a-z][a-z0-9.:-]*(?=[\s>])|<!doctype\s+html\b)|<!--/im
 const displayMath = /^ {0,3}(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*(\$\$(?!\$)|\\\[)/m
 
@@ -170,7 +192,7 @@ function insideList(text: string, line: number, indent: number, cursor: number) 
   }
   return false
 }
-type Resume = { parts: Segment[]; cursor: number; start: number; state: Boundary }
+type Resume = { parts: Segment[]; cursor: number; pending?: { start: number; state: Boundary } }
 interface ScanOptions {
   save?: (value: Resume) => void
   resume?: Resume
@@ -178,23 +200,19 @@ interface ScanOptions {
 }
 function scan(text: string, stream: boolean, { save, resume, literal }: ScanOptions = {}): Segment[] {
   if (!text) return []
-  if (!text.includes('vcp-root')) return [{ type: 'md', text }]
+  if (!resume && !text.includes('vcp-root')) return [{ type: 'md', text }]
   const chunks = resume?.parts.slice() ?? []
   let cursor = resume?.cursor ?? 0
   const markers = new RegExp([fenceLine.source, htmlStart.source, displayMath.source].join('|'), 'gim')
   function finish(start: number, state: Boundary) {
-    const line = start === resume?.start ? Math.max(start, text.lastIndexOf('\n', state.pos - 1) + 1) : start
     const end = advance(text, state)
-    // Never let a closing tag in a Markdown example complete an open card.
-    // On append, reconsider only the previous partial line and new lines.
-    const fence = fenceLine.exec(text.slice(line, end < 0 ? undefined : end))
-    if (fence) {
-      markers.lastIndex = line + fence.index
+    if (state.fence !== undefined) {
+      markers.lastIndex = state.fence
       return true
     }
     if (end < 0) {
       if (!stream) return false
-      save?.({ parts: chunks.slice(), cursor, start, state: { ...state } })
+      save?.({ parts: chunks.slice(), cursor, pending: { start, state: { ...state } } })
     }
     if (start > cursor) chunks.push({ type: 'md', text: text.slice(cursor, start) })
     if (end < 0) {
@@ -205,7 +223,8 @@ function scan(text: string, stream: boolean, { save, resume, literal }: ScanOpti
     markers.lastIndex = cursor = end
     return true
   }
-  if (resume && !finish(resume.start, { ...resume.state })) return chunks
+  markers.lastIndex = cursor
+  if (resume?.pending && !finish(resume.pending.start, { ...resume.pending.state })) return chunks
   for (;;) {
     // A second card or a literal block can immediately follow a card.
     const adjacent =
@@ -257,11 +276,14 @@ function scan(text: string, stream: boolean, { save, resume, literal }: ScanOpti
       markers.lastIndex = end
       continue
     }
-    if (!finish(start, { root: 'div', pos: tag.end, depth: 1 })) {
+    if (!finish(start, { root: 'div', pos: tag.end, depth: 1, preDepth: 0 })) {
       if (stream) return chunks
       break
     }
   }
+  // Only text through a complete card is immutable on append. Reconsider
+  // the entire tail: it can still become a fence, a list or another card.
+  if (cursor && save) save({ parts: chunks.slice(), cursor })
   if (cursor < text.length) chunks.push({ type: 'md', text: text.slice(cursor) })
   return chunks
 }

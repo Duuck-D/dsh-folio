@@ -59,8 +59,8 @@ source_checks() {
   linux_fonts
   npm ci --no-audit --no-fund
   npm ci --prefix tests/browser --no-audit --no-fund
-  npm run verify
-  npm run build
+  # Compare before writing so a stale checked-in asset cannot pass unnoticed.
+  npm run build -- --rebuild
   npm run verify
   checked_tests npm run test:all
   checked_tests node --test .github/scripts/windows-report.test.mjs

@@ -33,12 +33,12 @@ export function additive(group: Series) {
 
 // Sum the shortest decimal representations in integral units. This avoids
 // reporting phantom movement for 0.1 + 0.2 versus 0.3 or cancelling large terms.
-export function totals(rows: Iterable<readonly [number, number]>) {
+export function totals(rows: Iterable<readonly [number, number]>): [number, number, number] {
   let scale = 0,
     left = 0n,
     right = 0n
   function units(n: number) {
-    const [digits, exponent] = n.toString().split('e')
+    const [digits = '', exponent] = n.toString().split('e')
     const places = (digits.split('.')[1]?.length || 0) - Number(exponent || 0)
     if (places > scale) {
       const factor = 10n ** BigInt(places - scale)
@@ -55,7 +55,8 @@ export function totals(rows: Iterable<readonly [number, number]>) {
     const second = units(b)
     right += second
   }
-  return [left, right, right - left].map(n => Number(n + 'e-' + scale))
+  const scaled = (n: bigint) => Number(n + 'e-' + scale)
+  return [scaled(left), scaled(right), scaled(right - left)]
 }
 
 export function difference(before: number, after: number) {

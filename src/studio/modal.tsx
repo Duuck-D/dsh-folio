@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useDialog } from '../client/dialog.ts'
 
 interface Props {
   className: string
@@ -9,28 +10,10 @@ interface Props {
   blockClose?: boolean
 }
 export function Modal({ className, id, label, close, children, blockClose }: Props) {
-  const dialog = React.useRef<HTMLDialogElement>(null)
-  const dismiss = React.useRef(() => {})
-  dismiss.current = () => {
+  const dismiss = () => {
     if (!blockClose) close()
   }
-  React.useLayoutEffect(() => {
-    const node = dialog.current!
-    node.showModal()
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
-      const stack = document.querySelectorAll('dialog[data-folio-dialog][open]')
-      if (stack[stack.length - 1] !== node) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      dismiss.current()
-    }
-    document.addEventListener('keydown', escape, true)
-    return () => {
-      document.removeEventListener('keydown', escape, true)
-      node.close()
-    }
-  }, [])
+  const dialog = useDialog(dismiss)
   return (
     <dialog
       ref={dialog}
@@ -40,11 +23,11 @@ export function Modal({ className, id, label, close, children, blockClose }: Pro
       aria-label={label}
       onCancel={event => {
         event.preventDefault()
-        dismiss.current()
+        dismiss()
       }}
       onClick={e => {
         e.stopPropagation()
-        if (e.target === dialog.current) dismiss.current()
+        if (e.target === dialog.current) dismiss()
       }}
     >
       {children}

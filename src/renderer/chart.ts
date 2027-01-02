@@ -1,4 +1,5 @@
-import { readSeries, numeric, fraction, timeAxis, type Row, type Series } from '../core/series.ts'
+import { numeric, fraction, timeAxis, type Row, type Series } from '../core/series.ts'
+import { readSeries } from './read-series.ts'
 import { inspect, type Observation } from './inspect.ts'
 function el(tag: string, attribute: string, text = '') {
   const node = document.createElement(tag)

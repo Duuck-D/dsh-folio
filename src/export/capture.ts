@@ -1,7 +1,7 @@
 import type { Capture } from '../core/ports.ts'
 // Keep this function independent of module scope. An opaque sandbox takes its
 // own screenshot. Only a PNG can cross its one-use message port back to DSH.
-export async function capturePng(root: HTMLElement, fontCss: string): Promise<Capture> {
+export async function capturePng(root: HTMLElement, fontCss: string, tall = false): Promise<Capture> {
   if (!root || !root.isConnected) throw Error('卡片尚未就绪')
   const doc = document
   const source = [root, ...root.querySelectorAll<HTMLElement>('*')]
@@ -10,7 +10,12 @@ export async function capturePng(root: HTMLElement, fontCss: string): Promise<Ca
   const width = Math.max(root.scrollWidth, root.offsetWidth)
   const height = Math.max(root.scrollHeight, root.offsetHeight)
   if (width < 1 || height < 1) throw Error('请切换到渲染视图后再导出')
-  const scale = Math.min(2, 8192 / width, 8192 / height, Math.sqrt(16000000 / (width * height)))
+  const scale = Math.min(
+    2,
+    8192 / width,
+    (tall ? 16384 : 8192) / height,
+    Math.sqrt(16000000 / (width * height)),
+  )
   if (scale < 0.35) throw Error('卡片尺寸过大，请下载 HTML')
   const blank = doc.implementation.createHTMLDocument('')
   const clone = blank.importNode(root, true)
@@ -19,24 +24,39 @@ export async function capturePng(root: HTMLElement, fontCss: string): Promise<Ca
   const pseudo: string[] = []
   // A negative z-index illustration can sit behind its own panel when
   // isolation is lost outside the shadow tree. Preserve the stacking context.
+  const paint = (
+    'fill fill-rule fill-opacity stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset ' +
+    'stroke-opacity text-anchor dominant-baseline stop-color stop-opacity paint-order marker-start marker-mid marker-end ' +
+    'vector-effect shape-rendering clip-rule mask-image'
+  ).split(' ')
+  // Geometry and local references remain in the copied SVG attributes. Its
+  // inner shapes do not participate in the surrounding grid or box layout.
+  const shapes = (
+    'display visibility opacity transform transform-origin transform-box color clip-path filter isolation ' +
+    'font-family font-size font-weight font-style letter-spacing word-spacing text-decoration writing-mode ' +
+    'white-space text-shadow direction text-transform width height'
+  )
+    .split(' ')
+    .concat(paint)
   const props = (
     'display position top bottom left right z-index isolation box-sizing width height min-width min-height max-width max-height ' +
     'margin padding float clear overflow overflow-wrap white-space vertical-align visibility opacity transform transform-origin ' +
     'background background-clip box-shadow border border-radius border-top border-right border-bottom border-left ' +
     'outline outline-offset table-layout border-spacing border-collapse text-align text-decoration text-indent text-shadow ' +
     'font-family font-size font-weight font-style font-variant-numeric line-height letter-spacing word-spacing word-break ' +
-    'list-style-type list-style-position writing-mode text-orientation text-transform direction color text-overflow ' +
-    'flex flex-flow justify-content align-content align-items align-self justify-self order gap grid-template-columns ' +
-    'grid-template-rows grid-auto-flow grid-column grid-row object-fit object-position aspect-ratio clip-path filter ' +
-    'fill fill-rule fill-opacity stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset ' +
-    'stroke-opacity text-anchor dominant-baseline stop-color stop-opacity paint-order'
-  ).split(' ')
-  function copyStyle(from: CSSStyleDeclaration, to: CSSStyleDeclaration) {
-    for (const key of props) {
+    'list-style-type list-style-position writing-mode text-orientation text-transform direction color text-overflow -webkit-text-fill-color ' +
+    'flex flex-flow justify-content justify-items align-content align-items align-self justify-self order gap grid-template-columns ' +
+    'grid-template-rows grid-auto-flow grid-column grid-row object-fit object-position aspect-ratio clip-path filter'
+  )
+    .split(' ')
+    .concat(paint)
+  function copyStyle(from: CSSStyleDeclaration, to: CSSStyleDeclaration, keys = props) {
+    for (const key of keys) {
       let value = from.getPropertyValue(key)
       if (
         !value ||
-        (value === 'none' && ['filter', 'box-shadow', 'text-shadow', 'clip-path', 'transform'].includes(key))
+        (value === 'none' &&
+          ['filter', 'box-shadow', 'text-shadow', 'clip-path', 'transform', 'mask-image'].includes(key))
       )
         continue
       // Keep local SVG references. Drop background images that cannot be read without another request.
@@ -80,11 +100,21 @@ export async function capturePng(root: HTMLElement, fontCss: string): Promise<Ca
               ? el.videoHeight
               : el.height
         if (!w || !h || w * h > 16000000) throw Error('image size')
-        const surface = doc.createElement('canvas')
-        surface.width = w
-        surface.height = h
-        surface.getContext('2d')!.drawImage(el, 0, 0)
-        picture.src = surface.toDataURL('image/png')
+        // Preserve already decoded, local JPEG data. Continue freezing other
+        // formats through canvas because PNG, GIF and WebP can be animated.
+        if (el instanceof HTMLImageElement && /^data:image\/jpeg;base64,\/9j\//i.test(el.currentSrc)) {
+          picture.src = el.currentSrc
+        } else {
+          const surface = doc.createElement('canvas')
+          try {
+            surface.width = w
+            surface.height = h
+            surface.getContext('2d')!.drawImage(el, 0, 0)
+            picture.src = surface.toDataURL('image/png')
+          } finally {
+            surface.width = surface.height = 0
+          }
+        }
       } catch {
         skipped = true
         picture.alt = el.getAttribute('alt') || '图片未嵌入'
@@ -108,7 +138,8 @@ export async function capturePng(root: HTMLElement, fontCss: string): Promise<Ca
     } else if (el instanceof HTMLTextAreaElement) out.textContent = el.value
     else if (el instanceof HTMLOptionElement) out.toggleAttribute('selected', el.selected)
     const computed = getComputedStyle(el)
-    copyStyle(computed, out.style)
+    const svg = el instanceof SVGElement
+    copyStyle(computed, out.style, svg && tag !== 'svg' ? shapes : props)
     if (i === 0) {
       out.style.margin = '0'
       out.style.position = 'relative'
@@ -118,7 +149,7 @@ export async function capturePng(root: HTMLElement, fontCss: string): Promise<Ca
       // to expose a scrollable root beyond its original bounds.
       if (width > root.offsetWidth || height > root.offsetHeight) out.style.overflow = 'visible'
     }
-    if (tag === 'canvas' || tag === 'img' || tag === 'svg') continue
+    if (tag === 'canvas' || tag === 'img' || svg) continue
     for (const side of ['::before', '::after']) {
       const ps = getComputedStyle(el, side)
       if (!ps.content || ps.content === 'none' || ps.content === 'normal' || ps.content.includes('url('))
@@ -141,28 +172,44 @@ export async function capturePng(root: HTMLElement, fontCss: string): Promise<Ca
   } else layer.append(sheet, clone)
   const xml = new XMLSerializer().serializeToString(layer)
   if (xml.length > 32000000) throw Error('内容过长，请下载 HTML')
-  const svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="' +
-    Math.round(width * scale) +
-    '" height="' +
-    Math.round(height * scale) +
-    '" viewBox="0 0 ' +
-    width +
-    ' ' +
-    height +
-    '"><foreignObject x="0" y="0" width="100%" height="100%">' +
-    xml +
-    '</foreignObject></svg>'
-  const img = new Image()
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
-  await img.decode()
-  const canvas = doc.createElement('canvas')
-  canvas.width = img.naturalWidth
-  canvas.height = img.naturalHeight
-  canvas.getContext('2d')!.drawImage(img, 0, 0)
-  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) throw Error('浏览器无法生成图片')
-  return { blob, skipped }
+  // PDF chapters can be taller than an ordinary download. Retry at the
+  // conservative size if the browser cannot decode the taller SVG surface.
+  async function raster(density: number) {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' +
+      Math.max(1, Math.floor(width * density)) +
+      '" height="' +
+      Math.max(1, Math.floor(height * density)) +
+      '" viewBox="0 0 ' +
+      width +
+      ' ' +
+      height +
+      '"><foreignObject x="0" y="0" width="100%" height="100%">' +
+      xml +
+      '</foreignObject></svg>'
+    const img = new Image()
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+    await img.decode()
+    const canvas = doc.createElement('canvas')
+    try {
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      canvas.getContext('2d')!.drawImage(img, 0, 0)
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+      if (!blob) throw Error('浏览器无法生成图片')
+      return { blob, skipped }
+    } finally {
+      canvas.width = canvas.height = 0
+    }
+  }
+  if (tall && height * scale > 8192) {
+    try {
+      return await raster(scale)
+    } catch {
+      return raster(8192 / height)
+    }
+  }
+  return raster(scale)
 }
 
 export async function framePng(frame: HTMLIFrameElement): Promise<Capture> {

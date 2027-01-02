@@ -1,4 +1,4 @@
-/* global additionalScenarios, pausedReaderScenarios, __boot, __H, __wait, __scrollTo, until, renderMessage, verdict, vendorFiles, folio, folioAll, captureFiles, pixels, registrations, React, ReactDOM, settings */
+/* global scriptHost, additionalScenarios, pausedReaderScenarios, __boot, __H, __wait, __scrollTo, until, renderMessage, verdict, vendorFiles, folio, folioAll, captureFiles, pixels, registrations, React, ReactDOM, settings */
 {
   const find = selector => document.querySelector(selector)
   const toolbar = () => [...document.querySelectorAll('.vcp-tools [data-action="compare"]')]
@@ -243,6 +243,7 @@
   }
 
   async function compareGuards() {
+    scriptHost()
     const unlabelled = card('未指定指标', group(now, 'data-folio-bars="项"'))
     const invalid = card('同为项', group(now, 'data-folio-bars="项" data-folio-metric="返工量"'))
     const first = card(
@@ -433,7 +434,18 @@
       roots[1].querySelector('[data-folio-row]').textContent.includes('周二') &&
       pair.defaultView.getComputedStyle(roots[0].getElementById('vcp-root')).backgroundColor !==
         pair.defaultView.getComputedStyle(roots[1].getElementById('vcp-root')).backgroundColor
-    const cards = await pixels((await download('png')).blob)
+    const encoded = []
+    const encode = HTMLCanvasElement.prototype.toBlob
+    let cards
+    try {
+      HTMLCanvasElement.prototype.toBlob = function (...args) {
+        encoded.push(this)
+        return encode.apply(this, args)
+      }
+      cards = await pixels((await download('png')).blob)
+    } finally {
+      HTMLCanvasElement.prototype.toBlob = encode
+    }
     const left = cards.read(80, 150),
       right = cards.read(cards.width - 80, 150)
     action('png').click()
@@ -448,6 +460,8 @@
         '差异 PNG 带完整正文和不透明背景':
           png.width >= 1000 && png.height > 480 && png.read(4, 4) === '255,255,255,255',
         '原卡 HTML 样式互相隔离，高亮和顺序保留': independent,
+        导出双卡后释放单张与合并画布:
+          encoded.length === 3 && encoded.every(canvas => canvas.width === 0 && canvas.height === 0),
         '原卡 PNG 同时含深浅两侧':
           cards.width > 1200 &&
           cards.height > 300 &&

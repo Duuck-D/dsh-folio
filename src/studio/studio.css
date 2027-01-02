@@ -704,6 +704,10 @@ dialog.aes-folio:not(.aes-view)::backdrop {
   outline: 0 !important;
   background: transparent;
 }
+.aes-chipbox:focus-within {
+  outline: 2px solid var(--st-focus);
+  outline-offset: 2px;
+}
 .aes-fontcat-menu {
   display: grid;
   gap: 2px;
@@ -720,6 +724,11 @@ dialog.aes-folio:not(.aes-view)::backdrop {
   white-space: normal;
   padding: 6px 8px;
   overflow-wrap: anywhere;
+}
+.aes-folio .aes-fontcat-menu-item[aria-selected='true'] {
+  background: var(--st-active);
+  color: var(--st-key);
+  box-shadow: inset 0 0 0 1px var(--st-key);
 }
 .aes-folio .aes-chip {
   display: inline-flex;
